@@ -307,12 +307,70 @@ class RoomIntegrationTest(
         assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"roundSeconds":30}""").first).isEqualTo(400)
         assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"${"가".repeat(41)}"}""").first).isEqualTo(400)
         assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"${"가".repeat(40)}"}""").first).isEqualTo(200)
-        // 이모지도 한 글자로 센다
-        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"${"🍽".repeat(40)}"}""").first).isEqualTo(200)
+        // 이모지 묶음·국기도 한 글자로 센다
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"${"👨‍👩‍👧".repeat(40)}"}""").first).isEqualTo(200)
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"${"🇰🇷".repeat(40)}"}""").first).isEqualTo(200)
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"${"🇰🇷".repeat(41)}"}""").first).isEqualTo(400)
+        // 맞는 값과 틀린 값을 섞으면 아무것도 안 바뀐다
+        call("PATCH", "/rooms/$code/settings", host.token, """{"wager":""}""")
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"x","bestOf":2}""").first).isEqualTo(400)
+        assertThat(call("GET", "/rooms/$code", host.token).second!!["settings"]["wager"].asString()).isEmpty()
+        // 타입이 틀리면 400 (문자열 "3"을 숫자로 바꿔 받지 않는다)
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"bestOf":"3"}""").first).isEqualTo(400)
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"evenFooting":1}""").first).isEqualTo(400)
+        // 짝이 없는 서로게이트
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"a\ud800b"}""").first).isEqualTo(400)
+        // 방에 없는 사람도 403
+        assertThat(call("PATCH", "/rooms/$code/settings", guest().token, "{}").first).isEqualTo(403)
         // 바뀌지 않았는지
         assertThat(call("GET", "/rooms/$code", host.token).second!!["settings"]["bestOf"].asInt()).isEqualTo(3)
 
         assertThat(call("PATCH", "/rooms/abcd/settings", host.token, "{}").first).isEqualTo(404)
+        // 닫힌 방: 404이고 키가 다시 생기지 않는다
+        val closedHost = guest()
+        val closedRoom = createDuel(closedHost)["code"].asString()
+        call("POST", "/rooms/$closedRoom/leave", closedHost.token)
+        assertThat(call("PATCH", "/rooms/$closedRoom/settings", closedHost.token, """{"bestOf":5}""").first).isEqualTo(404)
+        assertThat(redis.hasKey("room:$closedRoom")).isFalse()
         assertThat(call("PATCH", "/rooms/$code/settings", null, "{}").first).isEqualTo(401)
+    }
+
+    @Test
+    fun `내기 내용의 보이지 않는 문자와 유니코드 줄바꿈·공백을 정리한다`() {
+        val host = guest()
+        val code = createDuel(host)["code"].asString()
+        // U+2028 줄 구분자, U+3000 전각 공백, NBSP, ZWSP(U+200B), RTL override(U+202E)
+        val raw = "설거지\u2028\u3000\u3000일주일\u00A0\u00A0확정\u200B\u202E"
+        val wager = jsonMapper.writeValueAsString(mapOf("wager" to raw))
+        val saved = call("PATCH", "/rooms/$code/settings", host.token, wager).second!!["settings"]["wager"].asString()
+        assertThat(saved).isEqualTo("설거지 일주일 확정")
+    }
+
+    @Test
+    fun `방장이 다른 항목을 동시에 바꿔도 둘 다 남는다`() {
+        repeat(20) {
+            val host = guest()
+            val code = createDuel(host)["code"].asString()
+            val start = CountDownLatch(1)
+            val pool = Executors.newFixedThreadPool(2)
+            val a = pool.submit { start.await(); roomService.updateSettings(code, host.id, DuelSettingsChange(wager = "W")) }
+            val b = pool.submit { start.await(); roomService.updateSettings(code, host.id, DuelSettingsChange(bestOf = 5)) }
+            start.countDown()
+            a.get(10, TimeUnit.SECONDS)
+            b.get(10, TimeUnit.SECONDS)
+            pool.shutdown()
+            val settings = roomService.findRoom(code)!!.settings
+            assertThat(settings.wager).isEqualTo("W")
+            assertThat(settings.bestOf).isEqualTo(5)
+        }
+    }
+
+    @Test
+    fun `규칙을 바꿔도 방 만료 시간은 그대로`() {
+        val host = guest()
+        val code = createDuel(host)["code"].asString()
+        redis.expire("room:$code", java.time.Duration.ofSeconds(100))
+        call("PATCH", "/rooms/$code/settings", host.token, """{"evenFooting":true}""")
+        assertThat(redis.getExpire("room:$code")).isBetween(1L, 100L)
     }
 }

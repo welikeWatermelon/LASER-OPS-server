@@ -31,6 +31,8 @@ data class DuelSettingsRequest(
     fun toChange() = DuelSettingsChange(wager, bestOf, roundSeconds, evenFooting)
 }
 
+data class DuelSettingsView(val wager: String, val bestOf: Int, val roundSeconds: Int, val evenFooting: Boolean)
+
 data class RoomPlayerView(val nickname: String, val isHost: Boolean, val isMe: Boolean)
 
 /** 계약: docs/contracts/rooms.md. 다른 사람의 사용자 id는 내려주지 않는다 */
@@ -40,7 +42,7 @@ data class RoomView(
     val state: RoomState,
     val maxPlayers: Int,
     val players: List<RoomPlayerView>,
-    val settings: DuelSettings,
+    val settings: DuelSettingsView,
     val joinUrl: String,
     val expiresAt: Instant,
 )
@@ -114,7 +116,7 @@ class RoomController(
         state = room.state,
         maxPlayers = room.maxPlayers,
         players = room.players.map { RoomPlayerView(it.nickname, isHost = it.userId == room.hostId, isMe = it.userId == viewerId) },
-        settings = room.settings,
+        settings = room.settings.let { DuelSettingsView(it.wager, it.bestOf, it.roundSeconds, it.evenFooting) },
         joinUrl = properties.joinUrl(room.code),
         expiresAt = room.expiresAt,
     )

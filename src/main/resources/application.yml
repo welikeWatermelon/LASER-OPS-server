@@ -5,6 +5,9 @@ spring:
     deserialization:
       # 3.7 같은 소수를 정수 필드에 넣으면 조용히 3으로 자르지 말고 400
       accept-float-as-int: false
+    mapper:
+      # "3"을 숫자로, 1을 true로 바꿔 받지 않는다. 타입이 틀리면 400
+      allow-coercion-of-scalars: false
   jpa:
     open-in-view: false
     hibernate:

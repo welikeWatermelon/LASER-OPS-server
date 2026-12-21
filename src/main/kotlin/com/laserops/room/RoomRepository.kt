@@ -44,17 +44,14 @@ class RoomRepository(
             code,
         ) == 1L
 
-    /** 방장만, 대기 중에만 바꾼다 */
-    fun updateSettings(code: String, hostId: UUID, settings: DuelSettings): UpdateOutcome =
+    /** 방장만, 대기 중에만 바꾼다. [fields]에 있는 항목만 쓴다 (비어 있으면 확인만) */
+    fun updateSettings(code: String, hostId: UUID, fields: Map<String, String>): UpdateOutcome =
         UpdateOutcome.valueOf(
             redis.execute(
                 UPDATE_SETTINGS,
                 listOf(roomKey(code)),
                 hostId.toString(),
-                settings.wager,
-                settings.bestOf.toString(),
-                settings.roundSeconds.toString(),
-                settings.evenFooting.toString(),
+                *fields.flatMap { (name, value) -> listOf(name, value) }.toTypedArray(),
             ),
         )
 
@@ -180,7 +177,7 @@ class RoomRepository(
             if redis.call('EXISTS', KEYS[1]) == 0 then return 'NOT_FOUND' end
             if redis.call('HGET', KEYS[1], 'host') ~= ARGV[1] then return 'NOT_HOST' end
             if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 'NOT_WAITING' end
-            redis.call('HSET', KEYS[1], 'wager', ARGV[2], 'bestOf', ARGV[3], 'roundSeconds', ARGV[4], 'evenFooting', ARGV[5])
+            if #ARGV > 1 then redis.call('HSET', KEYS[1], unpack(ARGV, 2)) end
             return 'UPDATED'
             """.trimIndent(),
             String::class.java,
