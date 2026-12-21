@@ -11,7 +11,7 @@ data class RankingEntry(
     val rank: Int,
     val nickname: String,
     val weaponCode: String,
-    val bestWave: Int,
+    val score: Int,
     val isMe: Boolean,
 )
 
@@ -29,7 +29,7 @@ data class MyRanking(
     val totalPlayers: Int,
     /** 이 기간에 VALID 기록이 없으면 null */
     val rank: Int?,
-    val bestWave: Int?,
+    val score: Int?,
     val weaponCode: String?,
 )
 
@@ -48,7 +48,7 @@ class RankingBoardService(
         // 닉네임이 없는 건 탈퇴한 계정. 탈퇴 기능을 만들 때 그 계정 기록을 랭킹에서 빼는 처리를 같이 넣는다
         val entries = rows.mapNotNull { row ->
             val nickname = nicknames[row.userId] ?: return@mapNotNull null
-            RankingEntry(row.rank, nickname, row.weaponCode, row.bestWave, isMe = row.userId == viewerId)
+            RankingEntry(row.rank, nickname, row.weaponCode, row.score, isMe = row.userId == viewerId)
         }
         return RankingBoard(period, from.takeIf { period != RankingPeriod.ALL }, to.takeIf { period != RankingPeriod.ALL }, entries)
     }
@@ -63,7 +63,7 @@ class RankingBoardService(
             periodEnd = to.takeIf { period != RankingPeriod.ALL },
             totalPlayers = row.totalPlayers,
             rank = row.best?.rank,
-            bestWave = row.best?.bestWave,
+            score = row.best?.score,
             weaponCode = row.best?.weaponCode,
         )
     }

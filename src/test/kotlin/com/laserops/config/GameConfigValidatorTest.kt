@@ -47,6 +47,9 @@ class GameConfigValidatorTest {
             case("적 hp 0") { it.copy(enemies = listOf(e.copy(hp = 0))) },
             case("반지름 0") { it.copy(enemies = listOf(e.copy(radiusM = 0.0))) },
             case("반지름 NaN") { it.copy(enemies = listOf(e.copy(radiusM = Double.NaN))) },
+            case("적 코드 소문자") { it.copy(enemies = listOf(e.copy(code = "dummy"))) },
+            case("적 점수 0") { it.copy(enemies = listOf(e.copy(points = 0))) },
+            case("적 점수 너무 큼") { it.copy(enemies = listOf(e.copy(points = 100_001))) },
         )
 
         private fun case(name: String, edit: (GameConfig) -> GameConfig): Array<Any> = arrayOf(name, edit)

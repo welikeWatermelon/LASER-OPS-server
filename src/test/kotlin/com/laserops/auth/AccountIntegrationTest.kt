@@ -165,8 +165,8 @@ class AccountIntegrationTest(
         post(
             "/ranking/runs",
             mapOf(
-                "runId" to runId.toString(), "configVersion" to 1, "weaponCode" to "BASIC", "bestWave" to 1, "score" to 10,
-                "playMs" to 60_000, "shots" to 10, "kills" to 2, "waveDurationsMs" to listOf(20_000),
+                "runId" to runId.toString(), "configVersion" to 1, "weaponCode" to "BASIC", "score" to 100,
+                "shots" to 10, "hits" to 1, "kills" to listOf(mapOf("atMs" to 5_000, "enemyCode" to "DUMMY")),
             ),
             token,
         )

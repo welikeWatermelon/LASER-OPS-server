@@ -25,8 +25,8 @@ data class StoryResultSubmission(
  */
 object StoryResultValidator {
 
-    /** 웨이브 하나를 이보다 빨리 깰 수는 없다고 본다 (랭킹과 같은 기준) */
-    const val MIN_WAVE_MS = RankingRunValidator.MIN_WAVE_MS
+    /** 웨이브 하나를 이보다 빨리 깰 수는 없다고 본다 (앱은 웨이브마다 3.5초 뒤에 적을 내보낸다) */
+    const val MIN_WAVE_MS = 3_000L
 
     /**
      * 싱글 플레이어 최대 HP. 1:1(`laserops.match.player-hp`)과 같은 100으로 정한다.
