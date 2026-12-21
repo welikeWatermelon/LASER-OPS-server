@@ -11,6 +11,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -19,6 +20,18 @@ import java.time.Instant
 import java.util.UUID
 
 data class CreateRoomRequest(@field:NotBlank val mode: String?)
+
+/** 바꿀 항목만 보낸다. 없는 항목은 그대로 */
+data class DuelSettingsRequest(
+    val wager: String? = null,
+    val bestOf: Int? = null,
+    val roundSeconds: Int? = null,
+    val evenFooting: Boolean? = null,
+) {
+    fun toChange() = DuelSettingsChange(wager, bestOf, roundSeconds, evenFooting)
+}
+
+data class DuelSettingsView(val wager: String, val bestOf: Int, val roundSeconds: Int, val evenFooting: Boolean)
 
 data class RoomPlayerView(val nickname: String, val isHost: Boolean, val isMe: Boolean)
 
@@ -29,6 +42,7 @@ data class RoomView(
     val state: RoomState,
     val maxPlayers: Int,
     val players: List<RoomPlayerView>,
+    val settings: DuelSettingsView,
     val joinUrl: String,
     val expiresAt: Instant,
 )
@@ -59,13 +73,30 @@ class RoomController(
     @PostMapping("/rooms/{code}/join")
     fun join(@AuthenticationPrincipal jwt: Jwt, @PathVariable code: String): ResponseEntity<Any> {
         val user = activeUser(jwt) ?: return error(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "로그인이 필요합니다")
-        return when (val result = roomService.join(code, user.id, user.nickname)) {
-            is RoomResult.Ok -> ResponseEntity.ok(view(result.room, user.id))
+        return toResponse(roomService.join(code, user.id, user.nickname), user.id)
+    }
+
+    private fun toResponse(result: RoomResult, viewerId: UUID): ResponseEntity<Any> =
+        when (result) {
+            is RoomResult.Ok -> ResponseEntity.ok(view(result.room, viewerId))
             RoomResult.NotFound -> notFound()
             RoomResult.Full -> error(HttpStatus.CONFLICT, "ROOM_FULL", "방이 꽉 찼습니다")
             RoomResult.NotWaiting -> error(HttpStatus.CONFLICT, "ROOM_NOT_WAITING", "이미 시작한 방입니다")
             RoomResult.InOtherRoom -> error(HttpStatus.CONFLICT, "ALREADY_IN_OTHER_ROOM", "다른 방에서 먼저 나와 주세요")
+            RoomResult.NotHost -> error(HttpStatus.FORBIDDEN, "NOT_HOST", "방장만 할 수 있습니다")
         }
+
+    /** 대결 규칙 바꾸기 (DUEL-02). 방장만 */
+    @PatchMapping("/rooms/{code}/settings")
+    fun updateSettings(
+        @AuthenticationPrincipal jwt: Jwt,
+        @PathVariable code: String,
+        @RequestBody request: DuelSettingsRequest,
+    ): ResponseEntity<Any> {
+        val user = activeUser(jwt) ?: return error(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "로그인이 필요합니다")
+        val change = request.toChange()
+        change.problem()?.let { return error(HttpStatus.BAD_REQUEST, "BAD_REQUEST", it) }
+        return toResponse(roomService.updateSettings(code, user.id, change), user.id)
     }
 
     @PostMapping("/rooms/{code}/leave")
@@ -85,6 +116,7 @@ class RoomController(
         state = room.state,
         maxPlayers = room.maxPlayers,
         players = room.players.map { RoomPlayerView(it.nickname, isHost = it.userId == room.hostId, isMe = it.userId == viewerId) },
+        settings = room.settings.let { DuelSettingsView(it.wager, it.bestOf, it.roundSeconds, it.evenFooting) },
         joinUrl = properties.joinUrl(room.code),
         expiresAt = room.expiresAt,
     )

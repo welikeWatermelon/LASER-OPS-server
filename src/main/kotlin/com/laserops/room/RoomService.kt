@@ -11,6 +11,84 @@ sealed class RoomResult {
     data object Full : RoomResult()
     data object NotWaiting : RoomResult()
     data object InOtherRoom : RoomResult()
+    data object NotHost : RoomResult()
+}
+
+/** 설정 일부만 바꾸는 요청. null인 항목은 그대로 둔다 */
+data class DuelSettingsChange(
+    val wager: String? = null,
+    val bestOf: Int? = null,
+    val roundSeconds: Int? = null,
+    val evenFooting: Boolean? = null,
+) {
+    /** 저장할 필드 이름 → 값. 보낸 항목만 들어간다 */
+    fun fields(): Map<String, String> = buildMap {
+        wager?.let { put("wager", normalizeWager(it)) }
+        bestOf?.let { put("bestOf", it.toString()) }
+        roundSeconds?.let { put("roundSeconds", it.toString()) }
+        evenFooting?.let { put("evenFooting", it.toString()) }
+    }
+
+    /** 값이 허용 범위 밖이면 이유, 괜찮으면 null */
+    fun problem(): String? {
+        if (wager != null) {
+            if (hasLoneSurrogate(wager)) return "내기 내용에 쓸 수 없는 문자가 있습니다"
+            val normalized = normalizeWager(wager)
+            if (normalized.codePointCount(0, normalized.length) > MAX_WAGER_CODE_POINTS ||
+                graphemeCount(normalized) > DuelSettings.MAX_WAGER_LENGTH
+            ) {
+                return "내기 내용은 ${DuelSettings.MAX_WAGER_LENGTH}자까지입니다"
+            }
+        }
+        if (bestOf != null && bestOf !in DuelSettings.BEST_OF_OPTIONS) {
+            return "bestOf는 ${DuelSettings.BEST_OF_OPTIONS} 중 하나입니다"
+        }
+        if (roundSeconds != null && roundSeconds !in DuelSettings.ROUND_SECONDS_OPTIONS) {
+            return "roundSeconds는 ${DuelSettings.ROUND_SECONDS_OPTIONS} 중 하나입니다"
+        }
+        return null
+    }
+
+    companion object {
+        /** 글자 수와 별개로, 이모지 묶음을 아주 길게 이어 붙이는 경우를 막는 상한 */
+        private const val MAX_WAGER_CODE_POINTS = 200
+
+        /** 제어 문자와 줄·문단 구분자 (Unicode 포함) → 공백 */
+        private val LINE_BREAKS = Regex("[\\p{Cc}\\p{Zl}\\p{Zp}]")
+
+        /** 보이지 않는 서식 문자(폭 없는 공백, 글자 방향 바꾸기 등) → 지움. 이모지를 잇는 ZWJ(U+200D)는 남긴다 */
+        private val FORMAT_CHARS = Regex("[\\p{Cf}&&[^\\u200D]]")
+
+        /** 전각 공백, NBSP 등 모든 공백 → 하나로 */
+        private val SPACES = Regex("[\\p{Z}\\s]+")
+
+        fun normalizeWager(raw: String): String =
+            raw.replace(LINE_BREAKS, " ").replace(FORMAT_CHARS, "").replace(SPACES, " ").trim()
+
+        /** 화면에 보이는 글자 수 (이모지 묶음, 국기도 1자) */
+        fun graphemeCount(text: String): Int {
+            val it = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+            it.setText(text)
+            var count = 0
+            while (it.next() != java.text.BreakIterator.DONE) count++
+            return count
+        }
+
+        private fun hasLoneSurrogate(text: String): Boolean {
+            var i = 0
+            while (i < text.length) {
+                val c = text[i]
+                if (Character.isHighSurrogate(c)) {
+                    if (i + 1 >= text.length || !Character.isLowSurrogate(text[i + 1])) return true
+                    i += 2
+                    continue
+                }
+                if (Character.isLowSurrogate(c)) return true
+                i++
+            }
+            return false
+        }
+    }
 }
 
 class RoomCodeExhaustedException : RuntimeException("빈 방 코드를 찾지 못했습니다")
@@ -43,7 +121,7 @@ class RoomService(
                 // 그때는 남아 있는 방을 주고, 그 사이에 그것마저 바뀌었으면 만든 그대로를 돌려준다. 어느 쪽이든 오류는 아니다
                 return rooms.find(code, clock.instant())
                     ?: rooms.currentRoomCode(hostId)?.let { rooms.find(it, clock.instant()) }
-                    ?: Room(code, mode, RoomState.WAITING, hostId, mode.maxPlayers, listOf(host), clock.instant().plusSeconds(ttlSeconds))
+                    ?: Room(code, mode, RoomState.WAITING, hostId, mode.maxPlayers, listOf(host), DuelSettings(), clock.instant().plusSeconds(ttlSeconds))
             }
         }
         throw RoomCodeExhaustedException()
@@ -61,6 +139,20 @@ class RoomService(
             JoinOutcome.FULL -> RoomResult.Full
             JoinOutcome.NOT_WAITING -> RoomResult.NotWaiting
             JoinOutcome.IN_OTHER_ROOM -> RoomResult.InOtherRoom
+        }
+    }
+
+    /**
+     * 대결 규칙 바꾸기. 방장만, 대기 중에만 된다.
+     * 보낸 항목만 Redis에 쓴다. 방장이 토글을 빠르게 연달아 눌러 요청이 겹쳐도 서로의 변경을 지우지 않는다.
+     */
+    fun updateSettings(code: String, userId: UUID, change: DuelSettingsChange): RoomResult {
+        if (!isValidCode(code)) return RoomResult.NotFound
+        return when (rooms.updateSettings(code, userId, change.fields())) {
+            UpdateOutcome.UPDATED -> findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
+            UpdateOutcome.NOT_FOUND -> RoomResult.NotFound
+            UpdateOutcome.NOT_HOST -> RoomResult.NotHost
+            UpdateOutcome.NOT_WAITING -> RoomResult.NotWaiting
         }
     }
 
