@@ -185,7 +185,7 @@ class RoomService(
                 events.publishEvent(RoomChangedEvent(code))
                 findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
             }
-            UpdateOutcome.NOT_FOUND -> RoomResult.NotFound
+            UpdateOutcome.UNCHANGED, UpdateOutcome.NOT_FOUND -> RoomResult.NotFound
             UpdateOutcome.NOT_HOST -> RoomResult.NotHost
             UpdateOutcome.NOT_WAITING -> RoomResult.NotWaiting
         }
@@ -239,6 +239,7 @@ class RoomService(
                 events.publishEvent(RoomChangedEvent(code))
                 findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
             }
+            UpdateOutcome.UNCHANGED -> findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
             UpdateOutcome.NOT_FOUND -> RoomResult.NotFound
             UpdateOutcome.NOT_HOST -> RoomResult.NotInRoom
             UpdateOutcome.NOT_WAITING -> RoomResult.NotWaiting

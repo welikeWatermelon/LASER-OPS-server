@@ -117,7 +117,7 @@ class SecurityConfig(
             "/auth/guest",
             "/auth/refresh",
             // 결과 공유 페이지 (DUEL-06): 링크를 받은 사람이 로그인 없이 본다
-            "/s/*",
+            "/s/**",
         )
     }
 }

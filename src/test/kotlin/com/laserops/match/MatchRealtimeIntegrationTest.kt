@@ -354,8 +354,10 @@ class MatchRealtimeIntegrationTest(
         assertThat(mockMvc.get("/matches/$firstMatch") { header("Authorization", "Bearer ${guest().token}") }.andReturn().response.status).isEqualTo(404)
 
         // 공유 페이지: 로그인 없이, 내기 내용은 HTML로 해석되지 않게
-        val page = mockMvc.get(java.net.URI.create(shareUrl).path).andReturn().response
+        val page = mockMvc.get(java.net.URI.create(shareUrl).path) { header("User-Agent", "Mozilla/5.0 (iPhone)") }.andReturn().response
         assertThat(page.status).isEqualTo(200)
+        assertThat(page.getHeader("Content-Security-Policy")).contains("default-src 'none'")
+        assertThat(page.getHeader("X-Content-Type-Options")).isEqualTo("nosniff")
         assertThat(page.contentAsString).contains("1 : 0").contains("og:title").contains("&lt;b&gt;").doesNotContain("<b>일주일")
         assertThat(mockMvc.get("/s/zzzzzzzz").andReturn().response.status).isEqualTo(404)
 
@@ -370,8 +372,12 @@ class MatchRealtimeIntegrationTest(
         assertThat(waiting["players"].size()).isEqualTo(2)
         assertThat((0 until 2).map { waiting["players"][it]["ready"].asBoolean() }).containsOnly(false)
         assertThat(waiting["settings"]["bestOf"].asInt()).isEqualTo(1)
-        // 대기 중인 방에는 복수전이 안 된다
-        assertThat(mockMvc.post("/rooms/$code/rematch") { header("Authorization", "Bearer ${host.token}") }.andReturn().response.status).isEqualTo(409)
+        // 상대도 거의 같이 눌렀다: 이미 대기로 돌아갔으니 그대로 성공
+        val again = mockMvc.post("/rooms/$code/rematch") { header("Authorization", "Bearer ${host.token}") }.andReturn().response
+        assertThat(again.status).isEqualTo(200)
+        assertThat(jsonMapper.readTree(again.contentAsString)["version"].asLong()).isEqualTo(waiting["version"].asLong())
+        // 방에 없는 사람은 403
+        assertThat(mockMvc.post("/rooms/$code/rematch") { header("Authorization", "Bearer ${guest().token}") }.andReturn().response.status).isEqualTo(403)
 
         host.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))
         friend.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))

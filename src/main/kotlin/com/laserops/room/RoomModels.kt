@@ -56,7 +56,8 @@ data class Room(
 )
 
 /** 설정 바꾸기 결과 */
-enum class UpdateOutcome { UPDATED, NOT_FOUND, NOT_HOST, NOT_WAITING }
+/** UNCHANGED: 이미 원하는 상태라 아무것도 안 바뀜 (복수전을 둘이 같이 눌렀을 때) */
+enum class UpdateOutcome { UPDATED, UNCHANGED, NOT_FOUND, NOT_HOST, NOT_WAITING }
 
 /** 준비 결과 */
 enum class ReadyOutcome { UPDATED, NOT_FOUND, NOT_IN_ROOM, NOT_WAITING }

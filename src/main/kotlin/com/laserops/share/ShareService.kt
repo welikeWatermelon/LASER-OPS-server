@@ -1,5 +1,6 @@
 package com.laserops.share
 
+import com.laserops.match.MatchShareLinks
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Configuration
@@ -21,12 +22,6 @@ data class ShareProperties(
 @Configuration
 @EnableConfigurationProperties(ShareProperties::class)
 class ShareConfig
-
-/** match 모듈이 경기 결과 공유 링크를 만들거나 찾을 때 쓰는 입구 */
-interface MatchShareLinks {
-    /** 경기마다 하나. 이미 있으면 그 링크 */
-    fun linkFor(matchId: UUID): String
-}
 
 @Service
 class ShareService(
@@ -54,9 +49,19 @@ class ShareService(
         error("공유 코드를 만들지 못했습니다: $matchId")
     }
 
-    /** 공개 페이지가 열릴 때. 경기 id, 없으면 null */
-    fun open(code: String): UUID? {
+    /**
+     * 공개 페이지가 열릴 때. 경기 id, 없으면 null.
+     * [countView]가 false면 조회 수를 올리지 않는다 (링크 미리보기 봇, HEAD 요청)
+     */
+    fun open(code: String, countView: Boolean): UUID? {
         if (!CODE_PATTERN.matches(code)) return null
+        if (!countView) {
+            return jdbc.sql("select match_id from share_cards where id = :id")
+                .param("id", code)
+                .query(UUID::class.java)
+                .optional()
+                .orElse(null)
+        }
         return jdbc.sql("update share_cards set view_count = view_count + 1 where id = :id returning match_id")
             .param("id", code)
             .query(UUID::class.java)

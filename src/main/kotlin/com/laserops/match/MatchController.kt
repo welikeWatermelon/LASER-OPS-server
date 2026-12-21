@@ -2,7 +2,6 @@ package com.laserops.match
 
 import com.laserops.auth.UserQueryService
 import com.laserops.common.ErrorResponse
-import com.laserops.share.MatchShareLinks
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -26,7 +25,8 @@ data class MatchResultView(
     val me: MatchSideView,
     val opponent: MatchSideView,
     val headToHead: HeadToHeadView,
-    val shareUrl: String,
+    /** 링크를 못 만들었으면 null */
+    val shareUrl: String?,
 )
 
 @RestController
@@ -63,7 +63,8 @@ class MatchController(
                 me = side(me),
                 opponent = side(opponent),
                 headToHead = HeadToHeadView(record.wins, record.losses, record.draws),
-                shareUrl = shareLinks.linkFor(id),
+                // 링크를 못 만들어도 결과는 보여준다
+                shareUrl = runCatching { shareLinks.linkFor(id) }.getOrNull(),
             ),
         )
     }

@@ -30,6 +30,15 @@ data class MatchSummary(
 /** 두 사람의 누적 전적 (a 기준) */
 data class HeadToHead(val wins: Int, val losses: Int, val draws: Int)
 
+/**
+ * 경기 결과 공유 링크를 만드는 입구. 구현은 share 모듈이 한다
+ * (match가 share를 모르게 해서, 나중에 match만 다른 서버로 뗄 수 있게)
+ */
+interface MatchShareLinks {
+    /** 경기마다 하나. 이미 있으면 그 링크 */
+    fun linkFor(matchId: UUID): String
+}
+
 /** 다른 모듈(share)이 경기 결과를 읽을 때 쓰는 입구 */
 interface MatchQueryService {
     fun findSummary(matchId: UUID): MatchSummary?
@@ -83,10 +92,11 @@ class JdbcMatchQueryService(private val jdbc: JdbcClient) : MatchQueryService {
                 count(*) filter (where m.winner_user_id = :a) as wins,
                 count(*) filter (where m.winner_user_id = :b) as losses,
                 count(*) filter (where m.winner_user_id is null) as draws
-            from matches m
-            where m.mode = 'DUEL'
-              and exists (select 1 from match_players p where p.match_id = m.id and p.user_id = :a)
-              and exists (select 1 from match_players p where p.match_id = m.id and p.user_id = :b)
+            from match_players pa
+            join match_players pb on pb.match_id = pa.match_id and pb.user_id = :b
+            join matches m on m.id = pa.match_id
+            where pa.user_id = :a
+              and m.mode = 'DUEL'
             """.trimIndent(),
         )
             .param("a", a)

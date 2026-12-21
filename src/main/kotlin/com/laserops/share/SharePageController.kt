@@ -2,6 +2,7 @@ package com.laserops.share
 
 import com.laserops.auth.UserQueryService
 import com.laserops.match.MatchQueryService
+import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -24,8 +25,9 @@ class SharePageController(
 ) {
 
     @GetMapping("/s/{code}", produces = [MediaType.TEXT_HTML_VALUE])
-    fun page(@PathVariable code: String): ResponseEntity<String> {
-        val matchId = shares.open(code) ?: return notFound()
+    fun page(@PathVariable code: String, request: HttpServletRequest): ResponseEntity<String> {
+        val countView = request.method == "GET" && !isPreviewBot(request.getHeader("User-Agent"))
+        val matchId = shares.open(code, countView) ?: return notFound()
         val summary = matches.findSummary(matchId) ?: return notFound()
         val nicknames = users.findActiveNicknames(summary.players.map { it.userId })
         val name = { id: java.util.UUID -> nicknames[id] ?: "탈퇴한 사용자" }
@@ -64,16 +66,34 @@ class SharePageController(
             </main></body></html>
         """.trimIndent()
         return ResponseEntity.ok()
-            .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePublic())
+            // CDN이 캐시하면 조회 수가 안 올라가므로 브라우저만 잠깐 캐시한다
+            .cacheControl(CacheControl.maxAge(Duration.ofMinutes(5)).cachePrivate())
+            .headers(::secureHeaders)
             .contentType(MediaType("text", "html", Charsets.UTF_8))
             .body(html)
     }
 
     private fun notFound() = ResponseEntity.status(HttpStatus.NOT_FOUND)
+        .headers(::secureHeaders)
         .contentType(MediaType("text", "html", Charsets.UTF_8))
         .body("<!doctype html><html lang=\"ko\"><meta charset=\"utf-8\"><title>LASER OPS</title><body>결과를 찾지 못했어요.</body></html>")
 
+    private fun secureHeaders(headers: org.springframework.http.HttpHeaders) {
+        // 스크립트·외부 자원 없이 인라인 스타일만 쓴다
+        headers.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        headers.set("X-Content-Type-Options", "nosniff")
+        headers.set("Referrer-Policy", "no-referrer")
+    }
+
     companion object {
+        /** 카톡·슬랙·아이메시지 등 링크 미리보기용 요청 (조회 수에서 뺀다) */
+        private val PREVIEW_BOT = Regex(
+            "bot|crawler|spider|facebookexternalhit|kakaotalk-scrap|slack|twitterbot|discord|whatsapp|telegram|linkedin|embedly|preview",
+            RegexOption.IGNORE_CASE,
+        )
+
+        fun isPreviewBot(userAgent: String?) = userAgent.isNullOrBlank() || PREVIEW_BOT.containsMatchIn(userAgent)
+
         fun esc(text: String) = text
             .replace("&", "&amp;")
             .replace("<", "&lt;")

@@ -373,4 +373,47 @@ class RoomIntegrationTest(
         call("PATCH", "/rooms/$code/settings", host.token, """{"evenFooting":true}""")
         assertThat(redis.getExpire("room:$code")).isBetween(1L, 100L)
     }
+
+    @Test
+    fun `끝난 방에서 다른 방으로 옮겨 간 사람은 복수전에서 빠지고, 그 사람은 복수전을 누를 수 없다`() {
+        val host = guest()
+        val friend = guest()
+        val code = createDuel(host)["code"].asString()
+        assertThat(call("POST", "/rooms/$code/join", friend.token).first).isEqualTo(200)
+        // 경기가 끝났다 (결과 화면)
+        redis.opsForHash<String, String>().put("room:$code", "state", "FINISHED")
+        redis.opsForHash<String, String>().put("room:$code", "matchId", UUID.randomUUID().toString())
+
+        // 친구는 결과 화면에서 바로 다른 방으로 갔다
+        val other = guest()
+        val otherCode = createDuel(other)["code"].asString()
+        assertThat(call("POST", "/rooms/$otherCode/join", friend.token).first).isEqualTo(200)
+
+        assertThat(call("POST", "/rooms/$code/rematch", friend.token).first).isEqualTo(403)
+        val (status, room) = call("POST", "/rooms/$code/rematch", host.token)
+        assertThat(status).isEqualTo(200)
+        assertThat(room!!["state"].asString()).isEqualTo("WAITING")
+        assertThat(room["players"].items().map { it["nickname"].asString() }).containsExactly(host.nickname)
+        // 친구가 있는 방은 그대로
+        assertThat(redis.opsForValue().get("user:${friend.id}:room")).isEqualTo(otherCode)
+        assertThat(call("GET", "/rooms/$otherCode", friend.token).second!!["players"].size()).isEqualTo(2)
+    }
+
+    @Test
+    fun `방장이 다른 방으로 옮겨 갔으면 복수전을 누른 사람이 방장이 된다`() {
+        val host = guest()
+        val friend = guest()
+        val code = createDuel(host)["code"].asString()
+        call("POST", "/rooms/$code/join", friend.token)
+        redis.opsForHash<String, String>().put("room:$code", "state", "FINISHED")
+        val other = guest()
+        val otherCode = createDuel(other)["code"].asString()
+        assertThat(call("POST", "/rooms/$otherCode/join", host.token).first).isEqualTo(200)
+
+        val (status, room) = call("POST", "/rooms/$code/rematch", friend.token)
+        assertThat(status).isEqualTo(200)
+        val players = room!!["players"].items()
+        assertThat(players.map { it["nickname"].asString() }).containsExactly(friend.nickname)
+        assertThat(players[0]["isHost"].asBoolean()).isTrue()
+    }
 }

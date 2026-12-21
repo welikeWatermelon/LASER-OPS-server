@@ -175,7 +175,8 @@
 { "type": "MATCH_SAVED", "matchId": "…", "headToHead": { "wins": 3, "losses": 2, "draws": 0 },
   "shareUrl": "https://…/s/aB3dE5fG" }
 ```
-- `MATCH_END` 뒤에, 저장이 끝나면 온다 (보통 바로)
+- `MATCH_END` 뒤에, 저장이 끝나면 온다 (보통 바로). 방의 `ROOM_STATE`(`FINISHED`)보다 늦게 올 수 있다
+- **안 올 수도 있다** (저장 실패, 그 사이 연결 끊김). 결과 화면에서 몇 초 안에 안 오면 `GET /matches/{matchId}`로 읽는다. 저장이 실패했으면 그것도 404다
 - `headToHead`: **둘의 전적** (이번 경기 포함, 받는 사람 기준). 같은 두 사람이 붙은 1:1 경기를 모두 센다
 - `shareUrl`: 결과 공유 링크 (`share.md`). 못 만들었으면 `null`
 - 결과 카드 이미지는 앱이 그려서 공유한다. 이 링크는 카드와 함께 붙여 보낸다
