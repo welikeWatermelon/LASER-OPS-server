@@ -22,7 +22,7 @@ Docker Desktop은 실행해서 엔진이 켜져 있어야 `docker` 명령이 동
 
 앱 레포와 같은 폴더 옆에 받아두면 Claude Code가 양쪽을 같이 읽을 수 있어요.
 
-**UCRT64 터미널**, `/c/projects` 폴더에서:
+**UCRT64 터미널**, `/c/projects/LASER` 폴더에서:
 
 ```bash
 git clone https://github.com/welikeWatermelon/LASER-OPS-server.git
@@ -32,7 +32,7 @@ git clone https://github.com/welikeWatermelon/LASER-OPS-server.git
 
 ## 로컬 DB·Redis 띄우기
 
-**UCRT64 터미널**, `/c/projects/LASER-OPS-server/infra` 폴더에서:
+**UCRT64 터미널**, `/c/projects/LASER/LASER-OPS-server/infra` 폴더에서:
 
 ```bash
 cp .env.example .env      # 처음 한 번 (생략하면 기본값 사용)
@@ -42,7 +42,7 @@ docker compose ps         # postgres, redis 둘 다 healthy 확인
 
 끄기: 같은 폴더에서 `docker compose down` (데이터까지 지우려면 `docker compose down -v`)
 
-PowerShell을 쓸 때는 `C:\projects\LASER-OPS-server\infra` 폴더에서 같은 `docker compose` 명령을 치면 되고, 복사는 `Copy-Item .env.example .env`예요.
+PowerShell을 쓸 때는 `C:\projects\LASER\LASER-OPS-server\infra` 폴더에서 같은 `docker compose` 명령을 치면 되고, 복사는 `Copy-Item .env.example .env`예요.
 
 | 서비스 | 주소 | 기본 계정 |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ PowerShell을 쓸 때는 `C:\projects\LASER-OPS-server\infra` 폴더에서 같�
 
 ## Claude Code로 작업하기
 
-**UCRT64 터미널**, `/c/projects/LASER-OPS-server` 폴더에서:
+**UCRT64 터미널**, `/c/projects/LASER/LASER-OPS-server` 폴더에서:
 
 ```bash
 claude                          # 서버만 볼 때
