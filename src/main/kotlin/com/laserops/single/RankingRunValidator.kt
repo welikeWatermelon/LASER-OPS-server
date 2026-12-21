@@ -86,11 +86,15 @@ object RankingRunValidator {
         var paceExceeded = false
         for (kill in run.kills) {
             val hp = enemies.getValue(kill.enemyCode).hp
-            neededHits += (hp + weapon.damage - 1) / weapon.damage
+            neededHits += Math.ceilDiv(hp.toLong(), weapon.damage.toLong())
             if (neededHits > maxShotsUntil(kill.atMs)) paceExceeded = true
         }
         if (neededHits > run.hits) add("KILLS_EXCEED_HITS")
         if (paceExceeded) add("KILL_PACE_EXCEEDED")
+
+        // 처치는 마지막 한 발로 일어나고 한 발로 둘을 쓰러뜨릴 수 없으므로, 처치 사이는 발사 간격 이상이다 (앱이 ms로 반올림해서 1ms 여유)
+        val minGapMs = 60_000L / weapon.rpm - 1
+        if (run.kills.zipWithNext().any { (a, b) -> b.atMs - a.atMs < minGapMs }) add("KILL_INTERVAL_TOO_SHORT")
 
         if (TimeAttack.score(run.kills, config.enemies) != run.score.toLong()) add("SCORE_MISMATCH")
     }

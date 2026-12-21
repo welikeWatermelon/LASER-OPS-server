@@ -12,5 +12,5 @@ alter table ranking_runs
 
 -- 사용자마다 최고 점수를 고르는 조회 (RankingBoardRepository)
 create index ranking_runs_valid_user_score_idx
-    on ranking_runs (user_id, score desc, created_at)
+    on ranking_runs (user_id, score desc, created_at, id)
     where status = 'VALID';
