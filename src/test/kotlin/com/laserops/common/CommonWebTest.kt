@@ -2,10 +2,13 @@ package com.laserops.common
 
 import org.junit.jupiter.api.Test
 import org.mockito.BDDMockito.given
+import org.mockito.Mockito.mock
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.actuate.health.Health
-import org.springframework.boot.actuate.health.HealthEndpoint
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest
+import org.springframework.boot.health.actuate.endpoint.HealthDescriptor
+import org.springframework.boot.health.actuate.endpoint.HealthEndpoint
+import org.springframework.boot.health.actuate.endpoint.IndicatedHealthDescriptor
+import org.springframework.boot.health.contributor.Status
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.json.JsonCompareMode
 import org.springframework.test.web.servlet.MockMvc
@@ -19,9 +22,14 @@ class CommonWebTest(@Autowired private val mockMvc: MockMvc) {
     @MockitoBean
     private lateinit var healthEndpoint: HealthEndpoint
 
-    private fun givenHealth(db: Health, redis: Health) {
-        given(healthEndpoint.healthForPath("db")).willReturn(db)
-        given(healthEndpoint.healthForPath("redis")).willReturn(redis)
+    private fun descriptor(status: Status): HealthDescriptor =
+        mock(IndicatedHealthDescriptor::class.java).also { given(it.status).willReturn(status) }
+
+    private fun givenHealth(db: Status, redis: Status) {
+        val dbDescriptor = descriptor(db)
+        val redisDescriptor = descriptor(redis)
+        given(healthEndpoint.healthForPath("db")).willReturn(dbDescriptor)
+        given(healthEndpoint.healthForPath("redis")).willReturn(redisDescriptor)
     }
 
     private fun expectHealth(status: String, db: String, redis: String) {
@@ -33,19 +41,19 @@ class CommonWebTest(@Autowired private val mockMvc: MockMvc) {
 
     @Test
     fun `DB와 Redis가 살아 있으면 모두 UP`() {
-        givenHealth(db = Health.up().build(), redis = Health.up().build())
+        givenHealth(db = Status.UP, redis = Status.UP)
         expectHealth("UP", db = "UP", redis = "UP")
     }
 
     @Test
     fun `Redis가 죽어도 200이고 상태만 DOWN`() {
-        givenHealth(db = Health.up().build(), redis = Health.down().build())
+        givenHealth(db = Status.UP, redis = Status.DOWN)
         expectHealth("DOWN", db = "UP", redis = "DOWN")
     }
 
     @Test
     fun `DB가 죽어도 200이고 상태만 DOWN`() {
-        givenHealth(db = Health.down().build(), redis = Health.up().build())
+        givenHealth(db = Status.DOWN, redis = Status.UP)
         expectHealth("DOWN", db = "DOWN", redis = "UP")
     }
 
