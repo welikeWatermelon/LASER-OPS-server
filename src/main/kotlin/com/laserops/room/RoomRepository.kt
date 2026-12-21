@@ -67,6 +67,14 @@ class RoomRepository(
             ),
         )
 
+    /** 꽉 찼고 모두 준비됐으면 경기 중으로 바꾸고 true */
+    fun tryStart(code: String, matchId: UUID, ttlSeconds: Long): Boolean =
+        redis.execute(TRY_START, listOf(roomKey(code), playersKey(code)), matchId.toString(), ttlSeconds.toString()) == 1L
+
+    /** 경기가 끝났다. 결과를 보여줄 동안만 남긴다 */
+    fun finish(code: String, matchId: UUID, ttlSeconds: Long): Boolean =
+        redis.execute(FINISH, listOf(roomKey(code), playersKey(code)), matchId.toString(), ttlSeconds.toString()) == 1L
+
     fun join(code: String, player: RoomPlayer, ttlSeconds: Long): JoinOutcome =
         JoinOutcome.valueOf(
             redis.execute(
@@ -111,6 +119,7 @@ class RoomRepository(
                 evenFooting = room["evenFooting"]?.toBoolean() ?: DEFAULT_SETTINGS.evenFooting,
             ),
             expiresAt = now.plusMillis(ttlMs),
+            matchId = room["matchId"]?.let(UUID::fromString),
         )
     }
 
@@ -170,7 +179,9 @@ class RoomRepository(
             if redis.call('EXISTS', KEYS[1]) == 0 then return 'NOT_FOUND' end
             if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then return 'ALREADY_IN' end
             local current = redis.call('GET', KEYS[3])
-            if current and current ~= ARGV[4] and redis.call('EXISTS', 'room:' .. current) == 1 then
+            -- 끝난 경기의 방(결과 화면)에 남아 있는 건 다른 방에 있는 걸로 치지 않는다
+            if current and current ~= ARGV[4] and redis.call('EXISTS', 'room:' .. current) == 1
+                and redis.call('HGET', 'room:' .. current, 'state') ~= 'FINISHED' then
                 return 'IN_OTHER_ROOM'
             end
             if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 'NOT_WAITING' end
@@ -225,6 +236,41 @@ class RoomRepository(
             return 'UPDATED'
             """.trimIndent(),
             String::class.java,
+        )
+
+        val TRY_START: RedisScript<Long> = RedisScript.of(
+            """
+            if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 0 end
+            local all = redis.call('HGETALL', KEYS[2])
+            if #all / 2 < tonumber(redis.call('HGET', KEYS[1], 'maxPlayers')) then return 0 end
+            for i = 2, #all, 2 do
+                if not cjson.decode(all[i]).ready then return 0 end
+            end
+            redis.call('HSET', KEYS[1], 'state', 'PLAYING', 'matchId', ARGV[1])
+            redis.call('HINCRBY', KEYS[1], 'version', 1)
+            redis.call('EXPIRE', KEYS[1], ARGV[2])
+            redis.call('EXPIRE', KEYS[2], ARGV[2])
+            for i = 1, #all, 2 do redis.call('EXPIRE', 'user:' .. all[i] .. ':room', ARGV[2]) end
+            return 1
+            """.trimIndent(),
+            Long::class.java,
+        )
+
+        val FINISH: RedisScript<Long> = RedisScript.of(
+            """
+            if redis.call('HGET', KEYS[1], 'state') ~= 'PLAYING' then return 0 end
+            if redis.call('HGET', KEYS[1], 'matchId') ~= ARGV[1] then return 0 end
+            redis.call('HSET', KEYS[1], 'state', 'FINISHED')
+            redis.call('HINCRBY', KEYS[1], 'version', 1)
+            redis.call('EXPIRE', KEYS[1], ARGV[2])
+            redis.call('EXPIRE', KEYS[2], ARGV[2])
+            for _, member in ipairs(redis.call('HKEYS', KEYS[2])) do
+                local userKey = 'user:' .. member .. ':room'
+                if redis.call('GET', userKey) == string.sub(KEYS[1], 6) then redis.call('EXPIRE', userKey, ARGV[2]) end
+            end
+            return 1
+            """.trimIndent(),
+            Long::class.java,
         )
 
         val LEAVE: RedisScript<Long> = RedisScript.of(
