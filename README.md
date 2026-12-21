@@ -53,7 +53,31 @@ PowerShell을 쓸 때는 `C:\projects\LASER-OPS-server\infra` 폴더에서 같�
 
 ## 서버 실행
 
-> 백엔드 세션에서 채울 예정이에요. (`GET /health` 확인 방법 포함)
+먼저 위의 "로컬 DB·Redis 띄우기"로 postgres, redis가 healthy인지 확인해요. DB가 꺼져 있으면 서버가 시작되지 않아요.
+
+**UCRT64 터미널**, `/c/projects/LASER-OPS-server` 폴더(레포 루트)에서:
+
+```bash
+./gradlew test      # 테스트 (DB·Redis 없이도 돌아요)
+./gradlew bootRun   # 서버 실행, 끄기는 Ctrl+C
+```
+
+PowerShell에서는 `C:\projects\LASER-OPS-server` 폴더에서 `.\gradlew.bat test`, `.\gradlew.bat bootRun`을 치면 돼요.
+
+서버를 켜둔 채로 **새 UCRT64 터미널**(폴더는 아무 데나)에서 확인해요:
+
+```bash
+curl http://localhost:8080/health
+# {"status":"UP","db":"UP","redis":"UP"}
+```
+
+실행 중에 DB나 Redis가 죽어도 200으로 응답하고, 죽은 쪽과 `status`만 `DOWN`이 돼요.
+
+`bootRun`은 `local` 프로필로 실행되고 접속 정보는 `infra/.env.example` 기본값이에요. 서버가 `infra/.env`를 직접 읽지는 않으니, 값을 바꿨다면 같은 이름의 환경변수로 넘겨요 (UCRT64, 레포 루트):
+
+```bash
+POSTGRES_PASSWORD=바꾼비밀번호 ./gradlew bootRun
+```
 
 ---
 

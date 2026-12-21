@@ -1,0 +1,10 @@
+# 로컬 개발용. 기본값은 infra/.env.example과 같고, 같은 이름의 환경변수로 덮어쓴다
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:5432}/${POSTGRES_DB:laserops}
+    username: ${POSTGRES_USER:laserops}
+    password: ${POSTGRES_PASSWORD:laserops}
+  data:
+    redis:
+      host: localhost
+      port: ${REDIS_PORT:6379}
