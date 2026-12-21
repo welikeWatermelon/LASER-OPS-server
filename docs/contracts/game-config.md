@@ -19,6 +19,7 @@ If-None-Match: "3"        (선택. 폰에 저장된 설정의 ETag)
 | `304 Not Modified` | If-None-Match가 지금 버전과 같을 때 | 없음. 앱은 저장본을 그대로 쓴다 |
 | `503 Service Unavailable` | 배포된 설정이 하나도 없을 때 | `{ "code": "CONFIG_UNAVAILABLE", "message": ... }` |
 
+- **앱은 받은 `ETag` 헤더 값을 따옴표까지 그대로 저장했다가 `If-None-Match`로 보낸다.** `3`처럼 따옴표 없이 보내면 항상 200이 온다
 - `Cache-Control: no-cache` — 앱은 매번 서버에 물어보되, 바뀌지 않았으면 304로 가볍게 끝난다
 - 로그인 없이 부른다 (게스트 발급 전에도 설정은 필요하다)
 
@@ -41,7 +42,7 @@ If-None-Match: "3"        (선택. 폰에 저장된 설정의 ETag)
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | `version` | int | 설정 버전. 올라가기만 한다. ETag와 같은 값 |
-| `publishedAt` | string (ISO-8601) | 배포 시각 |
+| `publishedAt` | string (ISO-8601) | 배포 시각. 소수점 초가 붙을 수 있다 |
 | `weapons[].code` | string | 무기 코드. ShotInput의 `weaponCode`와 같은 값 |
 | `weapons[].name` | string | 화면 표시용 이름 |
 | `weapons[].damage` | int | 한 발 데미지 |

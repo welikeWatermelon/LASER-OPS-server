@@ -6,6 +6,10 @@ import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.DynamicPropertyRegistry
@@ -13,14 +17,17 @@ import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.transaction.annotation.Transactional
+import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 
 /**
  * Flyway 마이그레이션 → 저장소 → API까지 실제 PostgreSQL로 확인한다.
  * Docker 없이 도는 임베디드 PostgreSQL을 쓴다. 각 테스트는 끝나면 롤백된다.
+ * 시각은 고정 Clock(2027-01-01)이라 실행 시각과 상관없이 같은 결과가 나온다.
  */
 @SpringBootTest
+@Import(GameConfigIntegrationTest.FixedClockConfig::class)
 @AutoConfigureMockMvc
 @Transactional
 class GameConfigIntegrationTest(
@@ -29,7 +36,16 @@ class GameConfigIntegrationTest(
     @Autowired private val jdbc: JdbcClient,
 ) {
 
+    @TestConfiguration
+    class FixedClockConfig {
+        @Bean
+        @Primary
+        fun fixedClock(): Clock = Clock.fixed(NOW, java.time.ZoneOffset.UTC)
+    }
+
     companion object {
+        private val NOW: Instant = Instant.parse("2027-01-01T00:00:00Z")
+
         private val postgres: EmbeddedPostgres = EmbeddedPostgres.start()
 
         @JvmStatic
@@ -73,8 +89,28 @@ class GameConfigIntegrationTest(
     }
 
     @Test
+    fun `API도 고정 시각 기준으로 최신 배포 버전을 고른다`() {
+        insertConfig(version = 2, publishedAt = NOW.minusSeconds(60))
+        insertConfig(version = 3, publishedAt = NOW.plusSeconds(60))
+
+        mockMvc.get("/config/game").andExpect {
+            status { isOk() }
+            header { string("ETag", "\"2\"") }
+        }
+    }
+
+    @Test
+    fun `배열이 아닌 JSON은 DB가 거절한다`() {
+        val error = runCatching {
+            jdbc.sql("insert into game_configs (version, weapons, enemies) values (9, '{}'::jsonb, '[]'::jsonb)").update()
+        }.exceptionOrNull()
+
+        assertThat(error).isNotNull()
+    }
+
+    @Test
     fun `배포 시각이 없거나 미래인 버전은 내려주지 않는다`() {
-        val now = Instant.parse("2027-01-01T00:00:00Z")
+        val now = NOW
         insertConfig(version = 2, publishedAt = null)
         insertConfig(version = 3, publishedAt = now.plusSeconds(60))
 
@@ -83,7 +119,7 @@ class GameConfigIntegrationTest(
 
     @Test
     fun `배포된 버전 중 가장 큰 버전을 내려준다`() {
-        val now = Instant.parse("2027-01-01T00:00:00Z")
+        val now = NOW
         insertConfig(version = 2, publishedAt = now.minusSeconds(60))
         insertConfig(version = 3, publishedAt = now.plusSeconds(60))
 
