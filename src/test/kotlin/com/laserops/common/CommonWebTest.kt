@@ -1,6 +1,9 @@
 package com.laserops.common
 
+import com.laserops.auth.SecurityConfig
+import com.laserops.common.ClockConfig
 import org.junit.jupiter.api.Test
+import org.springframework.context.annotation.Import
 import org.mockito.BDDMockito.given
 import org.mockito.Mockito.mock
 import org.springframework.beans.factory.annotation.Autowired
@@ -12,11 +15,13 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
 import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.json.JsonCompareMode
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
 
 /** DB·Redis 없이 도는 웹 계층 테스트 */
-@WebMvcTest(HealthController::class)
+@WebMvcTest(HealthController::class, properties = ["laserops.auth.jwt-secret=test-only-secret-for-web-layer-32b!!"])
+@Import(SecurityConfig::class, ClockConfig::class)
 class CommonWebTest(@Autowired private val mockMvc: MockMvc) {
 
     @MockitoBean
@@ -58,8 +63,16 @@ class CommonWebTest(@Autowired private val mockMvc: MockMvc) {
     }
 
     @Test
-    fun `없는 경로는 공통 에러 형식으로 404`() {
+    fun `로그인 없이 없는 경로를 부르면 401 (경로가 있는지 알려주지 않는다)`() {
         mockMvc.get("/nope").andExpect {
+            status { isUnauthorized() }
+            jsonPath("$.code") { value("UNAUTHORIZED") }
+        }
+    }
+
+    @Test
+    fun `로그인한 상태에서 없는 경로는 공통 에러 형식으로 404`() {
+        mockMvc.get("/nope") { with(jwt()) }.andExpect {
             status { isNotFound() }
             content { json("""{"code":"NOT_FOUND","message":"Not Found"}""", JsonCompareMode.STRICT) }
         }

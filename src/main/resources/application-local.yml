@@ -8,3 +8,8 @@ spring:
     redis:
       host: localhost
       port: ${REDIS_PORT:6379}
+
+laserops:
+  auth:
+    # 로컬 개발 전용 키. 운영 키와 절대 같게 쓰지 않는다
+    jwt-secret: ${JWT_SECRET:local-dev-only-secret-change-me-32bytes!!}

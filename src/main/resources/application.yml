@@ -12,3 +12,10 @@ spring:
     redis:
       connect-timeout: 2s
       timeout: 2s
+
+laserops:
+  auth:
+    # HS256 서명 키. 32바이트(영문 32자) 이상. 운영에서는 반드시 환경변수 JWT_SECRET으로 넣는다
+    jwt-secret: ${JWT_SECRET:}
+    access-token-ttl: 1h
+    refresh-token-ttl: 60d
