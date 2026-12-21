@@ -20,7 +20,7 @@ class DuelMatchTest {
     private fun rules(bestOf: Int = 3) = MatchRules(
         bestOf = bestOf, roundSeconds = 60, wager = "설거지", evenFooting = false, playerHp = 100,
         hitAngleDeg = 8.0, maxDistanceM = 30.0, countdownMs = 3000, roundBreakMs = 3000, clockSkewMs = 300,
-        maxShotDelayMs = 500, fireBurst = 3, maxRounds = bestOf * 2,
+        maxShotDelayMs = 500, fireBurst = 3, reconnectGraceMs = 10_000, maxRounds = bestOf * 2,
     )
 
     private fun match(bestOf: Int = 3) = DuelMatch(
@@ -222,5 +222,58 @@ class DuelMatchTest {
         advance(1000)
         m.fire(a.userId, shot(angle = 20.0))
         assertThat(sentTo<ShotRejectedMessage>(a).size).isEqualTo(rejected)
+    }
+
+    @Test
+    fun `연결이 끊기면 상대에게 알리고, 10초 안에 돌아오면 그대로 이어서 한다`() {
+        val m = match()
+        m.start()
+        advance(3000)
+        m.onDisconnect(b.userId)
+        assertThat(sentTo<OpponentConnectionMessage>(a).single().type).isEqualTo("OPPONENT_DISCONNECTED")
+        advance(9_000)
+        m.onReconnect(b.userId)
+        assertThat(sentTo<OpponentConnectionMessage>(a).last().type).isEqualTo("OPPONENT_RECONNECTED")
+        advance(5_000) // 처음 끊긴 때부터 10초가 지나도 판은 계속된다
+        assertThat(sentTo<RoundEndMessage>(a)).isEmpty()
+
+        val state = m.snapshot(b.userId)!!
+        assertThat(state.phase).isEqualTo(MatchPhase.LIVE)
+        assertThat(state.round).isEqualTo(1)
+        assertThat(state.opponentConnected).isTrue()
+    }
+
+    @Test
+    fun `10초 안에 안 돌아오면 그 판은 지고, 계속 안 오면 다음 판도 진다`() {
+        val m = match()
+        m.start()
+        advance(3000)
+        m.onDisconnect(b.userId)
+        advance(10_000)
+        val first = sentTo<RoundEndMessage>(a).single()
+        assertThat(first.winner).isEqualTo(Side.ME)
+        assertThat(first.reason).isEqualTo(EndReason.DISCONNECT)
+        assertThat(m.snapshot(a.userId)!!.opponentConnected).isFalse()
+
+        advance(3000 + 3000 + 10_000) // 쉬는 시간, 카운트다운, 다시 10초
+        val end = sentTo<MatchEndMessage>(a).single()
+        assertThat(end.winner).isEqualTo(Side.ME)
+        assertThat(end.reason).isEqualTo(EndReason.DISCONNECT)
+    }
+
+    @Test
+    fun `둘 다 끊기면 그 판은 비김, 끊겼다 붙었다 다시 끊기면 새로 10초를 기다린다`() {
+        val m = match()
+        m.start()
+        advance(3000)
+        m.onDisconnect(a.userId)
+        advance(8_000)
+        m.onReconnect(a.userId)
+        m.onDisconnect(a.userId) // 다시 끊김: 옛 타이머는 무시
+        advance(3_000)
+        assertThat(sentTo<RoundEndMessage>(b)).isEmpty()
+        m.onDisconnect(b.userId)
+        advance(7_000)
+        assertThat(sentTo<RoundEndMessage>(b).single().winner).isEqualTo(Side.DRAW)
     }
 }

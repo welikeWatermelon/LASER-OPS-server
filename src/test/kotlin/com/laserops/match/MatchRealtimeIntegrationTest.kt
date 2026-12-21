@@ -37,7 +37,9 @@ import java.util.concurrent.TimeUnit
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
-@TestPropertySource(properties = ["laserops.match.countdown=100ms", "laserops.match.round-break=100ms"])
+@TestPropertySource(
+    properties = ["laserops.match.countdown=100ms", "laserops.match.round-break=100ms", "laserops.match.reconnect-grace=1500ms"],
+)
 class MatchRealtimeIntegrationTest(
     @Autowired private val mockMvc: MockMvc,
     @Autowired private val jsonMapper: JsonMapper,
@@ -267,5 +269,48 @@ class MatchRealtimeIntegrationTest(
             .first { it["type"].asString() == "ROOM_STATE" && it["room"]["state"].asString() == "WAITING" }
         assertThat(back["room"]["matchId"].isNull).isTrue()
         assertThat(host.match).isEmpty()
+    }
+
+    @Test
+    fun `연결이 끊겼다 다시 붙으면 지금 경기 상태를 받고 상대에게도 알려진다`() {
+        val host = guest()
+        val friend = guest()
+        val (_, matchId) = startDuel(host, friend)
+        awaitRoundLive(host)
+
+        friend.session.disconnect()
+        assertThat(host.match.await("OPPONENT_DISCONNECTED")["graceMs"].asLong()).isEqualTo(1500)
+
+        connect(friend)
+        val state = LinkedBlockingQueue<JsonNode>()
+        friend.session.listen("/app/matches/$matchId/state", state)
+        val snapshot = state.await("MATCH_STATE")
+        assertThat(snapshot["phase"].asString()).isEqualTo("LIVE")
+        assertThat(snapshot["round"].asInt()).isEqualTo(1)
+        assertThat(snapshot["hp"]["me"].asInt()).isEqualTo(100)
+        host.match.await("OPPONENT_RECONNECTED")
+
+        // 다시 붙은 뒤에도 발사가 판정된다
+        fire(friend, matchId)
+        assertThat(host.match.await("HIT")["target"].asString()).isEqualTo("ME")
+    }
+
+    @Test
+    fun `정해진 시간 안에 안 돌아오면 그 판은 진다`() {
+        val host = guest()
+        val friend = guest()
+        val (_, matchId) = startDuel(host, friend)
+        awaitRoundLive(host)
+
+        friend.session.disconnect()
+        val end = host.match.await("ROUND_END")
+        assertThat(end["winner"].asString()).isEqualTo("ME")
+        assertThat(end["reason"].asString()).isEqualTo("DISCONNECT")
+
+        // 경기에 안 나온 사람은 경기 상태를 구독할 수 없다
+        val outsider = guest()
+        connect(outsider)
+        outsider.session.listen("/app/matches/$matchId/state", LinkedBlockingQueue())
+        assertThat(outsider.errors.await("ERROR")["code"].asString()).isEqualTo("FORBIDDEN")
     }
 }

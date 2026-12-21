@@ -19,6 +19,8 @@ data class MatchRules(
     val clockSkewMs: Long,
     val maxShotDelayMs: Long,
     val fireBurst: Int,
+    /** 연결이 끊겨도 이 시간 안에 다시 붙으면 그대로 이어서 한다 */
+    val reconnectGraceMs: Long,
     val maxRounds: Int,
 ) {
     val winsNeeded: Int get() = bestOf / 2 + 1
@@ -37,7 +39,7 @@ data class Shot(
 /** 발사를 받지 않은 이유. 빗나간 건 거절이 아니다 */
 enum class ShotRejection { ROUND_NOT_ACTIVE, NOT_A_PLAYER, DUPLICATE, WRONG_WEAPON, TOO_FAST, RELOADING, BAD_TIME }
 
-enum class EndReason { KO, TIME, FORFEIT }
+enum class EndReason { KO, TIME, FORFEIT, DISCONNECT }
 
 data class PlayerStats(var shots: Int = 0, var hits: Int = 0, var kills: Int = 0, var deaths: Int = 0, var roundsWon: Int = 0)
 
@@ -110,6 +112,10 @@ class DuelMatch(
     /** 거절 알림도 마구 보내지 않는다 (사람마다 초당 10개까지. 경기 밖 사람 포함) */
     private val rejectionBuckets = HashMap<UUID, Bucket>()
 
+    /** 지금 연결이 끊긴 사람. 끊길 때마다 세대 번호를 올려, 다시 붙었다 또 끊긴 경우 옛 타이머를 무시한다 */
+    private val disconnected = HashSet<UUID>()
+    private val disconnectGeneration = players.associate { it.userId to 0 }.toMutableMap()
+
     var round = 0
         private set
     private var roundStartsAt = 0L
@@ -166,6 +172,65 @@ class DuelMatch(
             )
         }
         scheduler.schedule(roundEndsAt - t) { onRoundTimeout(thisRound) }
+        // 끊긴 채로 새 판이 시작되면, 그 판도 기다린 뒤 패배 처리한다
+        disconnected.forEach { scheduleDisconnectLoss(it) }
+    }
+
+    /** 연결이 모두 끊겼다. 상대에게 알리고, 정해진 시간 안에 안 돌아오면 이번 판을 진다 */
+    @Synchronized
+    fun onDisconnect(userId: UUID) {
+        if (finished || players.none { it.userId == userId } || !disconnected.add(userId)) return
+        disconnectGeneration[userId] = disconnectGeneration.getValue(userId) + 1
+        output.send(opponentOf(userId).userId, OpponentConnectionMessage(type = "OPPONENT_DISCONNECTED", matchId = id, graceMs = rules.reconnectGraceMs))
+        if (roundActive) scheduleDisconnectLoss(userId)
+    }
+
+    /** 다시 연결됐다 (지금 상태는 [snapshot]으로 받는다) */
+    @Synchronized
+    fun onReconnect(userId: UUID) {
+        if (finished || !disconnected.remove(userId)) return
+        disconnectGeneration[userId] = disconnectGeneration.getValue(userId) + 1
+        output.send(opponentOf(userId).userId, OpponentConnectionMessage(type = "OPPONENT_RECONNECTED", matchId = id, graceMs = null))
+    }
+
+    private fun scheduleDisconnectLoss(userId: UUID) {
+        val generation = disconnectGeneration.getValue(userId)
+        val atRound = round
+        scheduler.schedule(rules.reconnectGraceMs) { onDisconnectTimeout(userId, generation, atRound) }
+    }
+
+    @Synchronized
+    fun onDisconnectTimeout(userId: UUID, generation: Int, atRound: Int) {
+        if (finished || !roundActive || round != atRound || userId !in disconnected) return
+        if (disconnectGeneration.getValue(userId) != generation) return
+        // 둘 다 끊겨 있으면 이 판은 비김
+        val opponent = opponentOf(userId).userId
+        endRound(winnerId = if (opponent in disconnected) null else opponent, reason = EndReason.DISCONNECT)
+    }
+
+    /** [userId]가 보는 지금 경기 상태 (다시 연결한 앱이 화면을 맞출 때) */
+    @Synchronized
+    fun snapshot(userId: UUID): MatchStateMessage? {
+        if (players.none { it.userId == userId }) return null
+        val t = now()
+        val phase = when {
+            finished -> MatchPhase.FINISHED
+            roundActive && t < roundStartsAt -> MatchPhase.COUNTDOWN
+            roundActive -> MatchPhase.LIVE
+            else -> MatchPhase.BREAK
+        }
+        val opponent = opponentOf(userId)
+        return MatchStateMessage(
+            matchId = id,
+            phase = phase,
+            round = round,
+            serverTime = t,
+            startsAt = roundStartsAt,
+            endsAt = roundEndsAt,
+            hp = Pair2(hp.getValue(userId), hp.getValue(opponent.userId)),
+            score = scoreFor(userId),
+            opponentConnected = opponent.userId !in disconnected,
+        )
     }
 
     /** 발사 판정. 받지 않으면 쏜 사람에게만 SHOT_REJECTED, 명중이면 둘 모두에게 HIT */
@@ -228,6 +293,7 @@ class DuelMatch(
     /** 경기 중에 방을 나가면 그 사람이 진다 */
     @Synchronized
     fun forfeit(leaverId: UUID) {
+        disconnected.remove(leaverId)
         if (finished || players.none { it.userId == leaverId }) return
         val winner = opponentOf(leaverId).userId
         roundActive = false

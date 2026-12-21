@@ -77,3 +77,22 @@ data class MatchEndMessage(
     val wager: String,
     val stats: StatsPair,
 )
+
+/** 상대 연결이 끊김 / 다시 붙음. 끊겼을 때 [graceMs] 안에 안 돌아오면 그 판은 상대(=나)가 이긴다 */
+data class OpponentConnectionMessage(val type: String, val matchId: UUID, val graceMs: Long?)
+
+enum class MatchPhase { COUNTDOWN, LIVE, BREAK, FINISHED }
+
+/** 지금 경기 상태 (`/app/matches/{id}/state` 구독 답) */
+data class MatchStateMessage(
+    val type: String = "MATCH_STATE",
+    val matchId: UUID,
+    val phase: MatchPhase,
+    val round: Int,
+    val serverTime: Long,
+    val startsAt: Long,
+    val endsAt: Long,
+    val hp: Pair2,
+    val score: Pair2,
+    val opponentConnected: Boolean,
+)
