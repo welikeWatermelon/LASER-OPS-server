@@ -21,6 +21,9 @@ data class AuthResult(val user: UserAccount, val tokens: AuthTokens)
 /** 다른 모듈이 계정을 조회할 때 쓰는 입구 */
 interface UserQueryService {
     fun findActiveUser(id: UUID): UserAccount?
+
+    /** 탈퇴하지 않은 계정의 닉네임. 없는(탈퇴한) id는 결과에 없다 */
+    fun findActiveNicknames(ids: Collection<UUID>): Map<UUID, String>
 }
 
 @Service
@@ -36,6 +39,8 @@ class AuthService(
     private val random = SecureRandom()
 
     override fun findActiveUser(id: UUID): UserAccount? = users.findActive(id)
+
+    override fun findActiveNicknames(ids: Collection<UUID>): Map<UUID, String> = users.findActiveNicknames(ids)
 
     /** 새 게스트 계정과 토큰 쌍. 닉네임이 겹치면 다른 숫자로 몇 번 다시 시도한다 */
     @Transactional
