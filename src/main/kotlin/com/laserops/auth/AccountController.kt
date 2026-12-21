@@ -17,10 +17,10 @@ import java.text.Normalizer
 import java.util.UUID
 
 data class SocialRequest(
-    @field:NotBlank @field:Size(max = 16) val provider: String?,
+    @field:NotBlank val provider: String?,
     /** 제공자 SDK가 준 OIDC id_token */
     @field:NotBlank @field:Size(max = 8192) val idToken: String?,
-    /** 앱이 SDK에 넘긴 nonce (원문). 보냈으면 토큰과 맞아야 한다 */
+    /** 앱이 SDK에 넘긴 nonce (원문). 보냈으면 토큰과 맞아야 한다 (앱 SDK와 토큰을 묶는 용도) */
     @field:Size(min = 1, max = 256) val nonce: String?,
 )
 
@@ -35,6 +35,7 @@ data class NicknameRequest(@field:NotBlank @field:Size(max = 64) val nickname: S
 class AccountController(
     private val authService: AuthService,
     private val verifier: IdTokenVerifier,
+    private val replayGuard: IdTokenReplayGuard,
 ) {
 
     @PostMapping("/auth/social")
@@ -69,7 +70,7 @@ class AccountController(
         val nickname = normalizeNickname(request.nickname!!)
             ?: return error(HttpStatus.BAD_REQUEST, "BAD_NICKNAME", "닉네임은 한글·영문·숫자·_ 2~12자예요")
         return when (authService.changeNickname(userId, nickname)) {
-            NicknameOutcome.CHANGED -> ResponseEntity.ok(UserResponse.of(authService.findActiveUser(userId)!!))
+            NicknameOutcome.CHANGED -> authService.findActiveUser(userId)?.let { ResponseEntity.ok<Any>(UserResponse.of(it)) } ?: unauthorized()
             NicknameOutcome.TAKEN -> error(HttpStatus.CONFLICT, "NICKNAME_TAKEN", "이미 쓰는 닉네임이에요")
             NicknameOutcome.USER_NOT_FOUND -> unauthorized()
         }
@@ -96,8 +97,14 @@ class AccountController(
         val provider = runCatching { SocialProvider.valueOf(request.provider!!) }.getOrNull()
             ?: return Rejected(error(HttpStatus.BAD_REQUEST, "UNKNOWN_PROVIDER", "provider는 APPLE, GOOGLE, KAKAO예요"))
         return when (val check = verifier.verify(provider, request.idToken!!, request.nonce)) {
-            is IdTokenCheck.Valid -> Verified(check.identity)
+            is IdTokenCheck.Valid ->
+                if (replayGuard.firstUse(VerifiedToken(check.identity, request.idToken, check.expiresAt))) {
+                    Verified(check.identity)
+                } else {
+                    Rejected(error(HttpStatus.UNAUTHORIZED, "INVALID_ID_TOKEN", "이미 쓴 로그인이에요. 다시 로그인해 주세요"))
+                }
             IdTokenCheck.Disabled -> Rejected(error(HttpStatus.SERVICE_UNAVAILABLE, "PROVIDER_NOT_CONFIGURED", "아직 이 로그인을 쓸 수 없어요"))
+            IdTokenCheck.Unavailable -> Rejected(error(HttpStatus.SERVICE_UNAVAILABLE, "PROVIDER_UNAVAILABLE", "로그인 서비스에 잠시 연결할 수 없어요. 잠시 후 다시 시도해 주세요"))
             IdTokenCheck.Invalid -> Rejected(error(HttpStatus.UNAUTHORIZED, "INVALID_ID_TOKEN", "로그인을 확인하지 못했어요. 다시 시도해 주세요"))
         }
     }

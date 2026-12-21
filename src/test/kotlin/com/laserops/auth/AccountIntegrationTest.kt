@@ -37,7 +37,10 @@ class AccountIntegrationTest(
         fun fakeIdTokenVerifier() = object : IdTokenVerifier {
             override fun verify(provider: SocialProvider, idToken: String, nonce: String?): IdTokenCheck = when {
                 provider == SocialProvider.KAKAO -> IdTokenCheck.Disabled
-                idToken.startsWith("ok:") -> IdTokenCheck.Valid(VerifiedIdentity(provider, idToken.removePrefix("ok:")))
+                idToken.startsWith("ok:") -> IdTokenCheck.Valid(
+                    VerifiedIdentity(provider, idToken.removePrefix("ok:").substringBefore("#")),
+                    java.time.Instant.now().plusSeconds(600),
+                )
                 else -> IdTokenCheck.Invalid
             }
         }
@@ -45,7 +48,12 @@ class AccountIntegrationTest(
 
     private fun json(text: String): JsonNode? = text.takeIf { it.isNotBlank() }?.let { jsonMapper.readTree(it) }
 
-    private fun post(path: String, body: Any?, token: String? = null): Pair<Int, JsonNode?> {
+    /** 같은 id_token은 한 번만 쓸 수 있으니, 가짜 토큰마다 뒤에 다른 꼬리를 붙인다 (가짜 확인기는 # 뒤를 무시) */
+    private fun fresh(body: Any?): Any? =
+        if (body is Map<*, *> && (body["idToken"] as? String)?.startsWith("ok:") == true) body + ("idToken" to "${body["idToken"]}#${UUID.randomUUID()}") else body
+
+    private fun post(path: String, rawBody: Any?, token: String? = null, reuseToken: Boolean = false): Pair<Int, JsonNode?> {
+        val body = if (reuseToken) rawBody else fresh(rawBody)
         val r = mockMvc.post(path) {
             if (token != null) header("Authorization", "Bearer $token")
             if (body != null) {
@@ -173,5 +181,40 @@ class AccountIntegrationTest(
         assertThat(again).isEqualTo(201)
         assertThat(fresh!!.userId).isNotEqualTo(member.userId)
         assertThat(rename(fresh.token, name).first).isEqualTo(200)
+    }
+
+    @Test
+    fun `같은 id_token은 두 번 못 쓴다`() {
+        val token = "ok:replay-${UUID.randomUUID()}#once"
+        val body = mapOf("provider" to "APPLE", "idToken" to token)
+        assertThat(post("/auth/social", body, reuseToken = true).first).isEqualTo(201)
+        val again = post("/auth/social", body, reuseToken = true)
+        assertThat(again.first).isEqualTo(401)
+        assertThat(again.second!!["code"].asString()).isEqualTo("INVALID_ID_TOKEN")
+    }
+
+    @Test
+    fun `탈퇴하면 들어가 있던 방에서 나오고 스토리 기록도 지운다`() {
+        val host = guest()
+        val other = guest()
+        val code = post("/rooms", mapOf("mode" to "DUEL"), host.token).second!!["code"].asString()
+        post(
+            "/story/results",
+            mapOf(
+                "resultId" to UUID.randomUUID().toString(), "configVersion" to 2, "stageCode" to "1-1", "weaponCode" to "BASIC",
+                "cleared" to true, "playMs" to 20_000, "shots" to 4, "hits" to 3, "kills" to 3, "hpLeft" to 80, "maxHp" to 100,
+                "waveDurationsMs" to listOf(15_000),
+            ),
+            host.token,
+        )
+        val hostId = UUID.fromString(host.userId)
+        val count = { table: String -> jdbc.sql("select count(*) from $table where user_id = :u").param("u", hostId).query(Int::class.java).single() }
+        assertThat(count("story_progress")).isEqualTo(1)
+
+        assertThat(mockMvc.delete("/me") { header("Authorization", "Bearer ${host.token}") }.andReturn().response.status).isEqualTo(204)
+        assertThat(count("story_progress")).isEqualTo(0)
+        assertThat(count("story_results")).isEqualTo(0)
+        // 방장이 나가 방이 닫혔다
+        assertThat(mockMvc.get("/rooms/$code") { header("Authorization", "Bearer ${other.token}") }.andReturn().response.status).isEqualTo(404)
     }
 }

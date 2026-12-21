@@ -80,15 +80,19 @@
 | --- | --- |
 | `201 Created` `{ user, tokens, "created": true }` | 처음 보는 소셜 계정. 새 정식 계정(`isGuest: false`, 닉네임 `요원` + 숫자 8자리)을 만든다 |
 | `200 OK` `{ user, tokens, "created": false }` | 이미 연결된 소셜 계정. 그 계정으로 로그인 |
-| `400` `UNKNOWN_PROVIDER` / `BAD_REQUEST` | `provider`가 `APPLE`·`GOOGLE`·`KAKAO`가 아님, 필드 누락 |
-| `401` `INVALID_ID_TOKEN` | 서명·발급자·대상(aud)·만료·nonce 중 하나라도 틀림 |
+| `400` `UNKNOWN_PROVIDER` | `provider`가 `APPLE`·`GOOGLE`·`KAKAO`가 아님 |
+| `400` `BAD_REQUEST` | 필드 누락, `idToken`이 8192자를 넘음 |
+| `401` `INVALID_ID_TOKEN` | 서명·발급자·대상(aud)·만료·nonce 중 하나라도 틀림, **이미 한 번 쓴 id_token** |
 | `503` `PROVIDER_NOT_CONFIGURED` | 서버에 그 제공자 키가 아직 없음 |
+| `503` `PROVIDER_UNAVAILABLE` | 제공자 공개키를 받아오지 못함 (제공자 장애 등). 토큰이 틀린 건 아니니 잠시 후 다시 |
 
-- 서버는 제공자 공개키(JWKS)로 서명을 확인하고, `iss`가 제공자, `aud`가 우리 앱 ID인지, 만료(시계 오차 1분)를 본다. 사용자는 `sub`로 구분한다. **이메일 등 다른 정보는 저장하지 않는다**
-- `nonce`를 보내면 토큰의 `nonce`가 그 원문이나 원문의 SHA-256(hex)과 같아야 한다 (애플은 해시를 SDK에 넘기는 방식이 흔하다). 재전송 공격을 막으려면 앱은 매번 새 nonce를 만들어 보낸다
+- 서버는 제공자 공개키(JWKS)로 서명(RS256)을 확인하고, `iss`가 제공자, `aud`가 우리 앱 ID인지, 만료(`exp` 필수, 시계 오차 1분)를 본다. 사용자는 `sub`로 구분한다. **이메일 등 다른 정보는 저장하지 않는다**
+- **같은 id_token은 한 번만 쓸 수 있다** (훔친 토큰을 다시 보내는 것 막기). 응답을 못 받아 다시 보내야 하면 SDK에서 새로 로그인해 새 토큰을 받는다
+- `nonce`를 보내면 토큰의 `nonce`가 그 원문이나 원문의 SHA-256(hex)과 같아야 한다 (애플은 해시를 SDK에 넘기는 방식이 흔하다). 이 요청과 SDK 로그인을 묶는 용도라 앱은 매번 새 nonce를 만든다
+- 구글: Android에서 받은 id_token의 `aud`는 **Web 클라이언트 ID**(SDK에 넘긴 serverClientId)다. 서버 설정에 Web 클라이언트 ID와 iOS 클라이언트 ID를 넣는다
 - 카카오는 카카오 로그인 설정에서 **OpenID Connect**를 켜야 `id_token`이 나온다
 - 게스트로 쓰던 기기에서 이 API를 부르면 **다른 계정으로 바뀐다** (게스트 기록은 따라오지 않는다). 게스트 기록을 지키려면 아래 계정 연결을 쓴다
-- 서버 설정: 환경변수 `APPLE_CLIENT_IDS`(앱 번들 ID), `GOOGLE_CLIENT_IDS`(iOS·Android OAuth 클라이언트 ID), `KAKAO_CLIENT_IDS`(네이티브 앱 키). 여러 개는 쉼표로. 비어 있으면 그 로그인은 꺼진다
+- 서버 설정: 환경변수 `APPLE_CLIENT_IDS`(앱 번들 ID), `GOOGLE_CLIENT_IDS`(Web 클라이언트 ID + iOS 클라이언트 ID), `KAKAO_CLIENT_IDS`(네이티브 앱 키). 여러 개는 쉼표로. 비어 있으면 그 로그인은 꺼진다
 
 ### POST /auth/link (AUTH-04)
 
@@ -138,7 +142,8 @@
 - 모든 refresh token을 무효로 한다. 이미 받은 access token도 다음 요청부터 401이다
 - 싱글 기록(랭킹·스토리)을 지운다. 1:1 경기 기록은 상대의 전적이라 남기고, 닉네임은 "탈퇴한 사용자"로 보인다
 - 방에 들어가 있었으면 나온다 (경기 중이면 진 걸로)
-- 나중에 할 것: 애플 로그인 계정은 탈퇴 때 애플 토큰 취소(REST `revoke`)가 필요하다. 애플 개발자 키가 생기면 붙인다
+- **출시 전 필수**: 애플 로그인 계정은 탈퇴 때 애플 토큰 취소(REST `revoke`)가 필요하다 (App Review). 애플 개발자 키가 생기면 붙인다 (서버 이슈로 따로 관리)
+- 이미 열려 있는 WebSocket 연결은 끊지 않는다 (방에서는 빠진다). 다시 연결하면 403
 
 ## 공통
 

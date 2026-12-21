@@ -83,8 +83,17 @@ class UserRepository(private val jdbc: JdbcClient) {
         )
             .param("id", id)
             .param("now", now.atOffset(ZoneOffset.UTC))
-            .param("anonymous", "탈퇴-" + id.toString().replace("-", "").take(12))
+            // varchar(20) 안에서 최대한 길게 (17자리 hex = 68비트)
+            .param("anonymous", "탈퇴-" + id.toString().replace("-", "").take(17))
             .update() == 1
+
+    /** 탈퇴하지 않은 계정을 이 트랜잭션 끝까지 잠근다 (연결과 탈퇴가 겹치지 않게) */
+    fun lockActive(id: UUID): UserAccount? =
+        jdbc.sql("select id, nickname, is_guest, created_at from users where id = :id and deleted_at is null for update")
+            .param("id", id)
+            .query { rs, _ -> toUser(rs) }
+            .optional()
+            .orElse(null)
 
     /** 탈퇴하지 않은 계정 */
     fun findActive(id: UUID): UserAccount? =

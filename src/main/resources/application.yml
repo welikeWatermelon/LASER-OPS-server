@@ -33,7 +33,7 @@ laserops:
         issuers: https://appleid.apple.com
         jwk-set-uri: https://appleid.apple.com/auth/keys
       google:
-        client-ids: ${GOOGLE_CLIENT_IDS:} # iOS·Android OAuth 클라이언트 ID
+        client-ids: ${GOOGLE_CLIENT_IDS:} # Web 클라이언트 ID(Android id_token의 aud) + iOS 클라이언트 ID
         issuers: https://accounts.google.com,accounts.google.com
         jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
       kakao:

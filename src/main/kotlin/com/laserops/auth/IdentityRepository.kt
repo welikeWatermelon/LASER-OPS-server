@@ -41,6 +41,12 @@ class IdentityRepository(private val jdbc: JdbcClient) {
             .param("now", now.atOffset(ZoneOffset.UTC))
             .update() == 1
 
+    fun delete(identity: VerifiedIdentity): Int =
+        jdbc.sql("delete from user_identities where provider = :p and provider_user_id = :sub")
+            .param("p", identity.provider.name)
+            .param("sub", identity.providerUserId)
+            .update()
+
     fun deleteAll(userId: UUID): Int =
         jdbc.sql("delete from user_identities where user_id = :u").param("u", userId).update()
 

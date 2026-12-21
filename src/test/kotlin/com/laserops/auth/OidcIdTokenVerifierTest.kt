@@ -27,9 +27,7 @@ class OidcIdTokenVerifierTest {
         apple = ProviderSettings(clientIds = listOf("com.laserops.app"), issuers = listOf("https://appleid.apple.com"), jwkSetUri = "unused"),
         google = ProviderSettings(clientIds = listOf("", " "), issuers = listOf("https://accounts.google.com"), jwkSetUri = "unused"),
     )
-    private val verifier = OidcIdTokenVerifier(properties, clock).apply {
-        decoderFactory = { NimbusJwtDecoder.withPublicKey(key.public as RSAPublicKey).build() }
-    }
+    private val verifier = OidcIdTokenVerifier(properties, clock) { NimbusJwtDecoder.withPublicKey(key.public as RSAPublicKey).build() }
 
     private fun keyPair(): KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
 
@@ -51,7 +49,7 @@ class OidcIdTokenVerifierTest {
     @Test
     fun `서명·발급자·대상·만료가 맞으면 sub를 돌려준다`() {
         assertThat(verifier.verify(SocialProvider.APPLE, token(), null))
-            .isEqualTo(IdTokenCheck.Valid(VerifiedIdentity(SocialProvider.APPLE, "apple-user-1")))
+            .isEqualTo(IdTokenCheck.Valid(VerifiedIdentity(SocialProvider.APPLE, "apple-user-1"), now.plusSeconds(600)))
     }
 
     @Test
@@ -64,6 +62,37 @@ class OidcIdTokenVerifierTest {
             token(sub = null),
             "not-a-jwt",
         ).forEach { assertThat(verifier.verify(SocialProvider.APPLE, it, null)).describedAs(it).isEqualTo(IdTokenCheck.Invalid) }
+    }
+
+    @Test
+    fun `client-ids만 넣으면 발급자·공개키 주소는 제공자 기본값`() {
+        val only = SocialProperties(apple = ProviderSettings(clientIds = listOf("com.laserops.app")))
+        assertThat(only.of(SocialProvider.APPLE).issuers).containsExactly("https://appleid.apple.com")
+        assertThat(only.of(SocialProvider.APPLE).jwkSetUri).isEqualTo("https://appleid.apple.com/auth/keys")
+    }
+
+    @Test
+    fun `공개키를 못 받으면 Invalid가 아니라 Unavailable`() {
+        val down = OidcIdTokenVerifier(properties, clock) {
+            org.springframework.security.oauth2.jwt.JwtDecoder { throw org.springframework.security.oauth2.jwt.JwtException("JWKS 연결 실패") }
+        }
+        assertThat(down.verify(SocialProvider.APPLE, token(), null)).isEqualTo(IdTokenCheck.Unavailable)
+    }
+
+    @Test
+    fun `운영 디코더는 응답 없는 공개키 주소에서 오래 멈추지 않는다`() {
+        val socket = java.net.ServerSocket(0) // 연결은 받지만 아무것도 보내지 않는다
+        try {
+            val remote = OidcIdTokenVerifier(
+                SocialProperties(apple = ProviderSettings(clientIds = listOf("com.laserops.app"), jwkSetUri = "http://127.0.0.1:${socket.localPort}/keys")),
+                clock,
+            )
+            val started = System.nanoTime()
+            assertThat(remote.verify(SocialProvider.APPLE, token(), null)).isEqualTo(IdTokenCheck.Unavailable)
+            assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(8))
+        } finally {
+            socket.close()
+        }
     }
 
     @Test

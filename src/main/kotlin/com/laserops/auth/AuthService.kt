@@ -102,8 +102,12 @@ class AuthService(
         val now = clock.instant()
         identities.lock(identity)
         identities.findUserId(identity)?.let { userId ->
-            val user = users.findActive(userId) ?: error("연결된 계정이 없습니다: $userId")
-            return AuthResult(user, issueTokens(user.id, UUID.randomUUID(), now)) to false
+            users.findActive(userId)?.let { user ->
+                return AuthResult(user, issueTokens(user.id, UUID.randomUUID(), now)) to false
+            }
+            // 탈퇴한 계정에 연결이 남아 있다 (연결과 탈퇴가 겹친 옛 기록 등). 연결을 지우고 새 계정으로
+            log.warn("탈퇴한 계정에 남은 소셜 연결을 지웁니다: user={}, provider={}", userId, identity.provider)
+            identities.delete(identity)
         }
         val user = createMemberWithUniqueNickname(now)
         check(identities.insertIfAbsent(user.id, identity, now)) { "소셜 계정을 연결하지 못했습니다" }
@@ -114,14 +118,18 @@ class AuthService(
     @Transactional
     fun link(userId: UUID, identity: VerifiedIdentity): LinkOutcome {
         identities.lock(identity)
-        val user = users.findActive(userId) ?: return LinkOutcome.UserNotFound
+        // 사용자 행을 잠가 탈퇴와 순서를 정한다 (탈퇴가 먼저 커밋되면 여기서 없는 사용자로 끝난다)
+        val user = users.lockActive(userId) ?: return LinkOutcome.UserNotFound
         when (identities.findUserId(identity)) {
             userId -> return LinkOutcome.Linked(user)
             null -> Unit
             else -> return LinkOutcome.IdentityInUse
         }
         if (identity.provider in identities.providersOf(userId)) return LinkOutcome.ProviderAlreadyLinked
-        if (!identities.insertIfAbsent(userId, identity, clock.instant())) return LinkOutcome.IdentityInUse
+        if (!identities.insertIfAbsent(userId, identity, clock.instant())) {
+            // 같은 제공자의 다른 계정이 동시에 연결됐으면 그쪽이 이긴 것
+            return if (identity.provider in identities.providersOf(userId)) LinkOutcome.ProviderAlreadyLinked else LinkOutcome.IdentityInUse
+        }
         users.markMember(userId)
         return LinkOutcome.Linked(user.copy(isGuest = false))
     }
