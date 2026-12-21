@@ -10,7 +10,15 @@ enum class RoomMode(val maxPlayers: Int) {
 
 enum class RoomState { WAITING }
 
-data class RoomPlayer(val userId: UUID, val nickname: String, val joinedAtMs: Long)
+data class RoomPlayer(
+    val userId: UUID,
+    val nickname: String,
+    val joinedAtMs: Long,
+    /** 준비 완료. 방장이 규칙을 바꾸면 모두 풀린다 */
+    val ready: Boolean = false,
+    /** 준비할 때 고른 무기 (`game_configs.weapons`의 코드) */
+    val weaponCode: String? = null,
+)
 
 /** 1:1 대결 규칙 (DUEL-02). 방장만 바꿀 수 있고, 시작 전까지만 바꿀 수 있다 */
 data class DuelSettings(
@@ -44,6 +52,9 @@ data class Room(
 
 /** 설정 바꾸기 결과 */
 enum class UpdateOutcome { UPDATED, NOT_FOUND, NOT_HOST, NOT_WAITING }
+
+/** 준비 결과 */
+enum class ReadyOutcome { UPDATED, NOT_FOUND, NOT_IN_ROOM, NOT_WAITING }
 
 /** 입장 결과 */
 enum class JoinOutcome { JOINED, ALREADY_IN, NOT_FOUND, FULL, NOT_WAITING, IN_OTHER_ROOM }

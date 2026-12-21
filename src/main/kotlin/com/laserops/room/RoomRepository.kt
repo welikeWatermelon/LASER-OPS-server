@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 방 상태는 Redis에 둔다 (docs/spec.md 데이터 모델 Redis).
  * - room:{code}          해시: mode, host, maxPlayers, state, createdAt, 대결 규칙(wager, bestOf, roundSeconds, evenFooting)
- * - room:{code}:players  해시: userId → {"nickname","joinedAtMs"}
+ * - room:{code}:players  해시: userId → {"nickname","joinedAtMs","ready","weaponCode"}
  * - user:{userId}:room   문자열: 그 사용자가 지금 들어가 있는 방 코드 (방장이든 손님이든 한 방만)
  *
  * 만들기·입장·나가기는 Lua 스크립트로 한 번에 처리한다. 두 사람이 동시에 마지막 자리에 들어와도 한 명만 들어가고,
@@ -25,7 +25,7 @@ class RoomRepository(
     private val redis: StringRedisTemplate,
     private val jsonMapper: JsonMapper,
 ) {
-    private data class PlayerValue(val nickname: String, val joinedAtMs: Long)
+    private data class PlayerValue(val nickname: String, val joinedAtMs: Long, val ready: Boolean = false, val weaponCode: String? = null)
 
     /**
      * 코드가 비어 있으면 방을 만들고 true. 이미 쓰는 코드면 false.
@@ -52,6 +52,18 @@ class RoomRepository(
                 listOf(roomKey(code)),
                 hostId.toString(),
                 *fields.flatMap { (name, value) -> listOf(name, value) }.toTypedArray(),
+            ),
+        )
+
+    /** 준비 / 준비 풀기. 방에 있는 사람만, 대기 중에만 */
+    fun setReady(code: String, userId: UUID, ready: Boolean, weaponCode: String?): ReadyOutcome =
+        ReadyOutcome.valueOf(
+            redis.execute(
+                SET_READY,
+                listOf(roomKey(code), playersKey(code)),
+                userId.toString(),
+                ready.toString(),
+                weaponCode.orEmpty(),
             ),
         )
 
@@ -82,7 +94,7 @@ class RoomRepository(
         if (ttlMs == null || ttlMs < 0) return null
         val players = redis.opsForHash<String, String>().entries(playersKey(code)).map { (id, json) ->
             val value = jsonMapper.readValue(json, PlayerValue::class.java)
-            RoomPlayer(UUID.fromString(id), value.nickname, value.joinedAtMs)
+            RoomPlayer(UUID.fromString(id), value.nickname, value.joinedAtMs, value.ready, value.weaponCode)
         }
         val hostId = UUID.fromString(room.getValue("host"))
         return Room(
@@ -103,7 +115,7 @@ class RoomRepository(
     }
 
     private fun playerJson(player: RoomPlayer) =
-        jsonMapper.writeValueAsString(PlayerValue(player.nickname, player.joinedAtMs))
+        jsonMapper.writeValueAsString(PlayerValue(player.nickname, player.joinedAtMs, player.ready, player.weaponCode))
 
     private companion object {
         val DEFAULT_SETTINGS = DuelSettings()
@@ -177,7 +189,34 @@ class RoomRepository(
             if redis.call('EXISTS', KEYS[1]) == 0 then return 'NOT_FOUND' end
             if redis.call('HGET', KEYS[1], 'host') ~= ARGV[1] then return 'NOT_HOST' end
             if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 'NOT_WAITING' end
-            if #ARGV > 1 then redis.call('HSET', KEYS[1], unpack(ARGV, 2)) end
+            if #ARGV > 1 then
+                redis.call('HSET', KEYS[1], unpack(ARGV, 2))
+                -- 규칙이 바뀌면 다시 확인하도록 모두의 준비를 푼다
+                local playersKey = KEYS[1] .. ':players'
+                local all = redis.call('HGETALL', playersKey)
+                for i = 1, #all, 2 do
+                    local player = cjson.decode(all[i + 1])
+                    if player.ready then
+                        player.ready = false
+                        redis.call('HSET', playersKey, all[i], cjson.encode(player))
+                    end
+                end
+            end
+            return 'UPDATED'
+            """.trimIndent(),
+            String::class.java,
+        )
+
+        val SET_READY: RedisScript<String> = RedisScript.of(
+            """
+            if redis.call('EXISTS', KEYS[1]) == 0 then return 'NOT_FOUND' end
+            local raw = redis.call('HGET', KEYS[2], ARGV[1])
+            if not raw then return 'NOT_IN_ROOM' end
+            if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 'NOT_WAITING' end
+            local player = cjson.decode(raw)
+            player.ready = (ARGV[2] == 'true')
+            if ARGV[3] ~= '' then player.weaponCode = ARGV[3] end
+            redis.call('HSET', KEYS[2], ARGV[1], cjson.encode(player))
             return 'UPDATED'
             """.trimIndent(),
             String::class.java,
