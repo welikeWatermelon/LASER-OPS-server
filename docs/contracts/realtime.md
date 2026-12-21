@@ -13,7 +13,7 @@
   - React Native: `new WebSocket(url, [], { headers: { Authorization: 'Bearer ...' } })`를 STOMP 클라이언트의 `webSocketFactory`로 넘긴다
   - 연결 중에 access token이 만료돼도 끊지 않는다. 다시 연결할 때는 새 토큰을 쓴다
 - STOMP `CONNECT` 프레임에는 인증 헤더가 필요 없다
-- **하트비트:** 서버는 4초마다 신호를 보내고, 앱에게도 4초마다 받기를 기대한다. 앱 STOMP 클라이언트의 `heartbeatIncoming`/`heartbeatOutgoing`을 4000으로 둔다. 신호가 끊기면 서버가 연결을 닫는다
+- **하트비트(필수):** 서버는 2초마다 신호를 보내고 앱에게도 2초마다 받기를 기대한다. 앱 STOMP 클라이언트의 `heartbeatIncoming`/`heartbeatOutgoing`을 **2000**으로 둔다 (@stomp/stompjs 기본값 10000을 그대로 두지 말 것). 서버는 6초 동안 아무것도 못 받으면 연결을 닫는다. 하트비트를 끈(0) 클라이언트는 조용히 사라져도 끊김을 알 수 없다
 
 ## 주소
 
@@ -23,7 +23,7 @@
 | 구독 | `/app/rooms/{code}/state` | 그 방에 자리를 잡은 사람 | 구독하자마자 지금 상태 한 번 (`ROOM_STATE` 또는 `ROOM_CLOSED`) |
 | 구독 | `/user/queue/errors` | 누구나 (나에게만 온다) | 오류 `ERROR` |
 | 구독 | `/user/queue/match` | 누구나 (나에게만 온다) | 경기 진행 메시지 (`MATCH_START`, `ROUND_START`, `HIT`, `SHOT_REJECTED`, `ROUND_END`, `MATCH_END`, `OPPONENT_DISCONNECTED`, `OPPONENT_RECONNECTED`) |
-| 구독 | `/app/matches/{matchId}/state` | 경기에 나온 사람 | 구독하자마자 지금 경기 상태 한 번 (`MATCH_STATE`). 다시 연결했을 때 |
+| 구독 | `/app/matches/{matchId}/state` | 그 경기에 나온 사람 (끝난 경기는 누구나, 답은 `MATCH_NOT_FOUND`) | 구독하자마자 지금 경기 상태 한 번 (`MATCH_STATE`). 다시 연결했을 때 |
 | 보내기 | `/app/rooms/{code}/ready` | 그 방 사람 | 준비 / 준비 풀기 |
 | 보내기 | `/app/matches/{matchId}/fire` | 경기에 나온 사람 | 발사 (`game-events.md` ShotInput) |
 
@@ -177,20 +177,30 @@
 
 1. 서버가 한 사람의 연결이 모두 끊긴 것을 알면, 상대에게 `OPPONENT_DISCONNECTED`를 보낸다
    ```json
-   { "type": "OPPONENT_DISCONNECTED", "matchId": "…", "graceMs": 10000 }
+   { "type": "OPPONENT_DISCONNECTED", "matchId": "…", "graceMs": 10000, "lossAt": 1766300050000 }
    ```
+   - 서버가 끊김을 아는 데 걸리는 시간: 앱이 연결을 닫으면 바로, 네트워크가 조용히 끊기면 하트비트로 6~8초. 10초는 그때부터 센다
+   - `lossAt`(서버 시계): 이때까지 안 돌아오면 그 판은 상대(=받는 사람)가 이긴다. 쉬는 시간에 끊기면 `null`이고, 다음 판이 시작될 때 `lossAt`이 든 `OPPONENT_DISCONNECTED`가 다시 온다
 2. 앱은 다시 연결(새 토큰으로 `/ws`)한 뒤 `/user/queue/errors` → `/user/queue/room` → `/user/queue/match` → `/app/matches/{matchId}/state` 순으로 구독한다
    ```json
-   { "type": "MATCH_STATE", "matchId": "…", "phase": "LIVE", "round": 2, "serverTime": 1766300040000,
-     "startsAt": 1766300033000, "endsAt": 1766300123000, "hp": { "me": 60, "opponent": 100 },
-     "score": { "me": 1, "opponent": 0 }, "opponentConnected": true }
+   { "type": "MATCH_STATE", "matchId": "…", "code": "4821", "phase": "LIVE",
+     "bestOf": 3, "roundSeconds": 90, "playerHp": 100, "wager": "설거지 일주일", "evenFooting": false,
+     "me": { "nickname": "게스트1", "weaponCode": "BASIC" }, "opponent": { "nickname": "게스트2", "weaponCode": "BASIC" },
+     "weapon": { "damage": 100, "rpm": 300, "magazineSize": 30, "reloadMs": 1500 },
+     "round": 2, "serverTime": 1766300040000, "startsAt": 1766300033000, "endsAt": 1766300123000, "nextRoundAt": null,
+     "hp": { "me": 60, "opponent": 100 }, "score": { "me": 1, "opponent": 0 },
+     "opponentConnected": true, "opponentLossAt": null }
    ```
-   - `phase`: `COUNTDOWN`(판 시작 전), `LIVE`(판 진행 중), `BREAK`(판 사이 쉬는 시간), `FINISHED`
-   - 진행 중인 경기가 아니면(이미 끝남) `ERROR` `MATCH_NOT_FOUND`가 답으로 온다. 이때는 방 상태(`FINISHED`)를 본다
+   - `MATCH_START` 내용도 같이 실어서, 앱이 꺼졌다 켜져도 경기 화면을 다시 그릴 수 있다
+   - `phase`: `COUNTDOWN`(판 시작 전), `LIVE`(판 진행 중), `BREAK`(판 사이 쉬는 시간, `nextRoundAt`에 다음 판 카운트다운 시작), `FINISHED`
+   - `startsAt`/`endsAt`: 지금(쉬는 시간이면 방금 끝난) 판
+   - `opponentLossAt`: 상대가 끊겨 있으면 이때까지 안 돌아올 때 이번 판을 내가 이긴다
+   - 진행 중인 경기가 아니면(이미 끝남) 이 구독의 답으로 `ERROR` `MATCH_NOT_FOUND`가 온다. 이때는 방 상태(`FINISHED`)를 본다
 3. 상대에게는 `OPPONENT_RECONNECTED`가 간다 (`graceMs: null`)
 4. 10초 안에 안 돌아오면 그 판은 `ROUND_END` `reason: DISCONNECT`로 끝난다. 끊긴 채로 다음 판이 시작되면 그 판도 10초 뒤 진다
+   - **둘 다 안 돌아오면** 경기를 바로 비김으로 끝낸다 (`MATCH_END` `winner: DRAW`, `reason: DISCONNECT`)
 - 다시 연결하면서 옛 연결이 늦게 끊겨도 끊김으로 치지 않는다 (사람마다 연결이 하나도 없을 때만 끊김)
-- 경기에 나오지 않은 사람이 `/app/matches/{matchId}/state`를 구독하면 `FORBIDDEN`
+- 진행 중인 경기에 나오지 않은 사람이 `/app/matches/{matchId}/state`를 구독하면 `FORBIDDEN`
 
 ### 앱 → 서버 `/app/matches/{matchId}/fire`
 

@@ -3,7 +3,9 @@ package com.laserops.common
 import org.springframework.context.annotation.Configuration
 import org.springframework.messaging.simp.config.ChannelRegistration
 import org.springframework.messaging.simp.config.MessageBrokerRegistry
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
+import org.springframework.beans.factory.annotation.Qualifier
+import org.springframework.context.annotation.Lazy
+import org.springframework.scheduling.TaskScheduler
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer
@@ -26,6 +28,8 @@ class WebSocketConfig(
     private val inboundInterceptors: List<InboundStompInterceptor>,
     private val handshakeInterceptors: List<HandshakeInterceptor>,
     private val handshakeHandler: HandshakeHandler,
+    // Spring이 만들고 닫는 메시징용 스케줄러 (하트비트 확인)
+    @param:Lazy @param:Qualifier("messageBrokerTaskScheduler") private val brokerScheduler: TaskScheduler,
 ) : WebSocketMessageBrokerConfigurer {
 
     override fun registerStompEndpoints(registry: StompEndpointRegistry) {
@@ -39,20 +43,15 @@ class WebSocketConfig(
     }
 
     override fun configureMessageBroker(registry: MessageBrokerRegistry) {
-        // 하트비트: 서로 4초마다 신호를 보낸다. 앱이 조용히 사라져도(네트워크 끊김) 몇 초 안에 끊김을 알 수 있다
+        // 하트비트: 서로 2초마다 신호를 보낸다. 서버는 3배(6초) 동안 아무것도 못 받으면 연결을 닫으므로,
+        // 앱이 조용히 사라져도(네트워크 끊김) 6~8초 안에 끊김을 안다
         registry.enableSimpleBroker("/topic", "/queue")
             .setHeartbeatValue(longArrayOf(HEARTBEAT_MS, HEARTBEAT_MS))
-            .setTaskScheduler(heartbeatScheduler)
+            .setTaskScheduler(brokerScheduler)
         registry.setApplicationDestinationPrefixes("/app")
         registry.setUserDestinationPrefix("/user")
         // 서버가 보내는 메시지도 보낸 순서대로 간다. 그래도 동시에 바뀐 상태는 뒤바뀔 수 있어서 ROOM_STATE에 version을 싣는다
         registry.setPreservePublishOrder(true)
-    }
-
-    private val heartbeatScheduler = ThreadPoolTaskScheduler().apply {
-        poolSize = 1
-        setThreadNamePrefix("ws-heartbeat-")
-        initialize()
     }
 
     override fun configureClientInboundChannel(registration: ChannelRegistration) {
@@ -60,6 +59,6 @@ class WebSocketConfig(
     }
 
     companion object {
-        const val HEARTBEAT_MS = 4_000L
+        const val HEARTBEAT_MS = 2_000L
     }
 }

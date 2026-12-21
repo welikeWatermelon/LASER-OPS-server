@@ -237,7 +237,11 @@ class DuelMatchTest {
         advance(5_000) // 처음 끊긴 때부터 10초가 지나도 판은 계속된다
         assertThat(sentTo<RoundEndMessage>(a)).isEmpty()
 
+        val lossAt = sentTo<OpponentConnectionMessage>(a).first().lossAt
+        assertThat(lossAt).isEqualTo(1_000_000L + 3000 + 10_000)
         val state = m.snapshot(b.userId)!!
+        assertThat(state.me.nickname).isEqualTo("비")
+        assertThat(state.weapon.damage).isEqualTo(40)
         assertThat(state.phase).isEqualTo(MatchPhase.LIVE)
         assertThat(state.round).isEqualTo(1)
         assertThat(state.opponentConnected).isTrue()
@@ -262,7 +266,7 @@ class DuelMatchTest {
     }
 
     @Test
-    fun `둘 다 끊기면 그 판은 비김, 끊겼다 붙었다 다시 끊기면 새로 10초를 기다린다`() {
+    fun `둘 다 끊기면 경기는 비김으로 끝나고, 끊겼다 붙었다 다시 끊기면 새로 10초를 기다린다`() {
         val m = match()
         m.start()
         advance(3000)
@@ -274,6 +278,31 @@ class DuelMatchTest {
         assertThat(sentTo<RoundEndMessage>(b)).isEmpty()
         m.onDisconnect(b.userId)
         advance(7_000)
-        assertThat(sentTo<RoundEndMessage>(b).single().winner).isEqualTo(Side.DRAW)
+        // 둘 다 안 돌아오면 경기를 비김으로 바로 끝낸다
+        assertThat(sentTo<RoundEndMessage>(b)).isEmpty()
+        val end = sentTo<MatchEndMessage>(b).single()
+        assertThat(end.winner).isEqualTo(Side.DRAW)
+        assertThat(end.reason).isEqualTo(EndReason.DISCONNECT)
+    }
+
+    @Test
+    fun `쉬는 시간에 끊기면 다음 판이 시작될 때 기다리기 시작하고 다시 알린다`() {
+        val m = match()
+        m.start()
+        advance(3000)
+        repeat(3) {
+            m.fire(a.userId, shot())
+            advance(200)
+        }
+        // 1판 끝, 쉬는 시간
+        assertThat(m.snapshot(b.userId)!!.phase).isEqualTo(MatchPhase.BREAK)
+        assertThat(m.snapshot(b.userId)!!.nextRoundAt).isNotNull()
+        m.onDisconnect(b.userId)
+        assertThat(sentTo<OpponentConnectionMessage>(a).last().lossAt).isNull()
+        advance(3000) // 2판 시작
+        val round2 = sentTo<RoundStartMessage>(a).last()
+        assertThat(round2.round).isEqualTo(2)
+        assertThat(sentTo<OpponentConnectionMessage>(a).last().lossAt).isEqualTo(round2.serverTime + 10_000)
+        assertThat(m.snapshot(a.userId)!!.opponentLossAt).isEqualTo(round2.serverTime + 10_000)
     }
 }

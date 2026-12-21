@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 @TestPropertySource(
-    properties = ["laserops.match.countdown=100ms", "laserops.match.round-break=100ms", "laserops.match.reconnect-grace=1500ms"],
+    properties = ["laserops.match.countdown=100ms", "laserops.match.round-break=100ms", "laserops.match.reconnect-grace=4s"],
 )
 class MatchRealtimeIntegrationTest(
     @Autowired private val mockMvc: MockMvc,
@@ -279,7 +279,7 @@ class MatchRealtimeIntegrationTest(
         awaitRoundLive(host)
 
         friend.session.disconnect()
-        assertThat(host.match.await("OPPONENT_DISCONNECTED")["graceMs"].asLong()).isEqualTo(1500)
+        assertThat(host.match.await("OPPONENT_DISCONNECTED")["graceMs"].asLong()).isEqualTo(4000)
 
         connect(friend)
         val state = LinkedBlockingQueue<JsonNode>()
@@ -303,7 +303,7 @@ class MatchRealtimeIntegrationTest(
         awaitRoundLive(host)
 
         friend.session.disconnect()
-        val end = host.match.await("ROUND_END")
+        val end = host.match.await("ROUND_END", seconds = 10)
         assertThat(end["winner"].asString()).isEqualTo("ME")
         assertThat(end["reason"].asString()).isEqualTo("DISCONNECT")
 
@@ -312,5 +312,20 @@ class MatchRealtimeIntegrationTest(
         connect(outsider)
         outsider.session.listen("/app/matches/$matchId/state", LinkedBlockingQueue())
         assertThat(outsider.errors.await("ERROR")["code"].asString()).isEqualTo("FORBIDDEN")
+    }
+
+    @Test
+    fun `끝난 경기의 상태를 구독하면 MATCH_NOT_FOUND가 답으로 온다`() {
+        val host = guest()
+        val friend = guest()
+        val (code, matchId) = startDuel(host, friend)
+        awaitRoundLive(host)
+        mockMvc.post("/rooms/$code/leave") { header("Authorization", "Bearer ${friend.token}") }
+        host.match.await("MATCH_END")
+
+        val reply = LinkedBlockingQueue<JsonNode>()
+        host.session.listen("/app/matches/$matchId/state", reply)
+        val error = reply.await("ERROR")
+        assertThat(error["code"].asString()).isEqualTo("MATCH_NOT_FOUND")
     }
 }

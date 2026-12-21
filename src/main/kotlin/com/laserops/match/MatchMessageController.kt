@@ -23,7 +23,7 @@ data class FireMessage(
     val measurement: MeasurementMessage? = null,
 )
 
-/** `/app/matches/{id}/state`는 그 경기에 나온 사람만 구독할 수 있다 */
+/** `/app/matches/{id}/state`는 진행 중인 경기면 그 경기에 나온 사람만 구독할 수 있다 */
 @Component
 class MatchSubscriptionRule(
     // MatchService는 메시징 템플릿을 쓰고, 이 규칙은 메시징 설정보다 먼저 만들어지므로 쓸 때 꺼낸다
@@ -31,7 +31,8 @@ class MatchSubscriptionRule(
 ) : SubscriptionRule {
     override fun allows(destination: String, userId: UUID): Boolean? {
         val id = MATCH_SNAPSHOT.matchEntire(destination)?.groupValues?.get(1) ?: return null
-        return runCatching { UUID.fromString(id) }.getOrNull()?.let { matchService.getObject().isPlayer(it, userId) } ?: false
+        // 진행 중인 경기가 아니면(이미 끝남) 구독은 받고, 답으로 MATCH_NOT_FOUND를 준다 (계약). 진행 중이면 나온 사람만
+        return runCatching { UUID.fromString(id) }.getOrNull()?.let { matchService.getObject().mayWatch(it, userId) } ?: false
     }
 
     companion object {

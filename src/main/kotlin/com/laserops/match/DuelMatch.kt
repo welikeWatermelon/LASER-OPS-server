@@ -121,6 +121,10 @@ class DuelMatch(
     private var roundStartsAt = 0L
     private var roundEndsAt = 0L
     private var roundActive = false
+    /** 쉬는 시간이면 다음 판이 시작되는 시각 (카운트다운 시작) */
+    private var nextRoundAt: Long? = null
+    /** 끊긴 사람이 이 시각까지 안 돌아오면 이번 판을 진다 */
+    private val lossAt = HashMap<UUID, Long>()
     var finished = false
         private set
 
@@ -149,6 +153,7 @@ class DuelMatch(
 
     private fun startRound() {
         round += 1
+        nextRoundAt = null
         players.forEach { hp[it.userId] = rules.playerHp }
         guns.values.forEach { it.lastFiredAt = null; it.shotsInMagazine = 0 }
         fireBuckets.values.forEach { it.tokens = it.capacity }
@@ -181,8 +186,19 @@ class DuelMatch(
     fun onDisconnect(userId: UUID) {
         if (finished || players.none { it.userId == userId } || !disconnected.add(userId)) return
         disconnectGeneration[userId] = disconnectGeneration.getValue(userId) + 1
-        output.send(opponentOf(userId).userId, OpponentConnectionMessage(type = "OPPONENT_DISCONNECTED", matchId = id, graceMs = rules.reconnectGraceMs))
-        if (roundActive) scheduleDisconnectLoss(userId)
+        if (roundActive) {
+            scheduleDisconnectLoss(userId)
+        } else {
+            // 쉬는 시간: 다음 판이 시작되면 그때부터 기다린다 (그때 다시 알린다)
+            notifyDisconnected(userId)
+        }
+    }
+
+    private fun notifyDisconnected(userId: UUID) {
+        output.send(
+            opponentOf(userId).userId,
+            OpponentConnectionMessage(type = "OPPONENT_DISCONNECTED", matchId = id, graceMs = rules.reconnectGraceMs, lossAt = lossAt[userId]),
+        )
     }
 
     /** 다시 연결됐다 (지금 상태는 [snapshot]으로 받는다) */
@@ -190,12 +206,15 @@ class DuelMatch(
     fun onReconnect(userId: UUID) {
         if (finished || !disconnected.remove(userId)) return
         disconnectGeneration[userId] = disconnectGeneration.getValue(userId) + 1
-        output.send(opponentOf(userId).userId, OpponentConnectionMessage(type = "OPPONENT_RECONNECTED", matchId = id, graceMs = null))
+        lossAt.remove(userId)
+        output.send(opponentOf(userId).userId, OpponentConnectionMessage(type = "OPPONENT_RECONNECTED", matchId = id, graceMs = null, lossAt = null))
     }
 
     private fun scheduleDisconnectLoss(userId: UUID) {
         val generation = disconnectGeneration.getValue(userId)
         val atRound = round
+        lossAt[userId] = now() + rules.reconnectGraceMs
+        notifyDisconnected(userId)
         scheduler.schedule(rules.reconnectGraceMs) { onDisconnectTimeout(userId, generation, atRound) }
     }
 
@@ -203,9 +222,15 @@ class DuelMatch(
     fun onDisconnectTimeout(userId: UUID, generation: Int, atRound: Int) {
         if (finished || !roundActive || round != atRound || userId !in disconnected) return
         if (disconnectGeneration.getValue(userId) != generation) return
-        // 둘 다 끊겨 있으면 이 판은 비김
         val opponent = opponentOf(userId).userId
-        endRound(winnerId = if (opponent in disconnected) null else opponent, reason = EndReason.DISCONNECT)
+        if (opponent in disconnected) {
+            // 둘 다 돌아오지 않았다: 남은 판을 비김으로 돌리지 않고 경기를 비김으로 끝낸다
+            roundActive = false
+            finish(winnerId = null, reason = EndReason.DISCONNECT)
+            return
+        }
+        lossAt.remove(userId)
+        endRound(winnerId = opponent, reason = EndReason.DISCONNECT)
     }
 
     /** [userId]가 보는 지금 경기 상태 (다시 연결한 앱이 화면을 맞출 때) */
@@ -219,17 +244,29 @@ class DuelMatch(
             roundActive -> MatchPhase.LIVE
             else -> MatchPhase.BREAK
         }
+        val me = players.first { it.userId == userId }
         val opponent = opponentOf(userId)
         return MatchStateMessage(
             matchId = id,
+            code = roomCode,
             phase = phase,
+            bestOf = rules.bestOf,
+            roundSeconds = rules.roundSeconds,
+            playerHp = rules.playerHp,
+            wager = rules.wager,
+            evenFooting = rules.evenFooting,
+            me = SideInfo(me.nickname, me.chosenWeaponCode),
+            opponent = SideInfo(opponent.nickname, opponent.chosenWeaponCode),
+            weapon = WeaponInfo(me.weapon),
             round = round,
             serverTime = t,
             startsAt = roundStartsAt,
             endsAt = roundEndsAt,
+            nextRoundAt = nextRoundAt,
             hp = Pair2(hp.getValue(userId), hp.getValue(opponent.userId)),
             score = scoreFor(userId),
             opponentConnected = opponent.userId !in disconnected,
+            opponentLossAt = lossAt[opponent.userId],
         )
     }
 
@@ -332,7 +369,10 @@ class DuelMatch(
         when {
             champion != null -> finish(champion.userId, reason)
             round >= rules.maxRounds -> finish(leaderOrNull(), reason)
-            else -> scheduler.schedule(rules.roundBreakMs) { nextRound(endedRound) }
+            else -> {
+                nextRoundAt = now() + rules.roundBreakMs
+                scheduler.schedule(rules.roundBreakMs) { nextRound(endedRound) }
+            }
         }
     }
 

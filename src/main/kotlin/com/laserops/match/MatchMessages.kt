@@ -78,8 +78,11 @@ data class MatchEndMessage(
     val stats: StatsPair,
 )
 
-/** 상대 연결이 끊김 / 다시 붙음. 끊겼을 때 [graceMs] 안에 안 돌아오면 그 판은 상대(=나)가 이긴다 */
-data class OpponentConnectionMessage(val type: String, val matchId: UUID, val graceMs: Long?)
+/**
+ * 상대 연결이 끊김 / 다시 붙음.
+ * 끊김: [lossAt](서버 시계)까지 안 돌아오면 그 판은 내가 이긴다. 쉬는 시간에 끊기면 null이고, 다음 판이 시작될 때 다시 온다
+ */
+data class OpponentConnectionMessage(val type: String, val matchId: UUID, val graceMs: Long?, val lossAt: Long?)
 
 enum class MatchPhase { COUNTDOWN, LIVE, BREAK, FINISHED }
 
@@ -87,12 +90,27 @@ enum class MatchPhase { COUNTDOWN, LIVE, BREAK, FINISHED }
 data class MatchStateMessage(
     val type: String = "MATCH_STATE",
     val matchId: UUID,
+    val code: String,
     val phase: MatchPhase,
+    // 앱이 꺼졌다 다시 켜져도 화면을 다시 그릴 수 있게 MATCH_START 내용도 싣는다
+    val bestOf: Int,
+    val roundSeconds: Int,
+    val playerHp: Int,
+    val wager: String,
+    val evenFooting: Boolean,
+    val me: SideInfo,
+    val opponent: SideInfo,
+    val weapon: WeaponInfo,
     val round: Int,
     val serverTime: Long,
+    /** 지금(또는 방금 끝난) 판의 시작·끝 */
     val startsAt: Long,
     val endsAt: Long,
+    /** 쉬는 시간이면 다음 판 카운트다운이 시작되는 시각, 아니면 null */
+    val nextRoundAt: Long?,
     val hp: Pair2,
     val score: Pair2,
     val opponentConnected: Boolean,
+    /** 상대가 끊겨 있으면 이 시각까지 안 돌아올 때 이번 판을 내가 이긴다 */
+    val opponentLossAt: Long?,
 )

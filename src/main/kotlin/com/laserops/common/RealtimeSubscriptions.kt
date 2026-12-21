@@ -14,7 +14,6 @@ import org.springframework.stereotype.Component
 import org.springframework.web.socket.messaging.SessionConnectEvent
 import org.springframework.web.socket.messaging.SessionDisconnectEvent
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 모듈마다 자기 구독 주소의 권한을 정한다. 자기 주소가 아니면 null(모름)을 돌려준다.
@@ -64,36 +63,45 @@ data class UserDisconnectedEvent(val userId: UUID)
 /**
  * 사용자별 연결 수를 센다. 다시 연결하면서 옛 연결이 늦게 끊겨도 "끊김"으로 보지 않게,
  * 연결이 0개가 될 때만 끊김을 알린다.
+ *
+ * 연결 수 바꾸기와 알림을 한 잠금 안에서 한다. 그래야 "끊김"과 "다시 연결" 알림이 실제 순서와 뒤바뀌지 않는다
+ * (뒤바뀌면 연결돼 있는 사람이 끊긴 것으로 남아 판을 계속 진다). 알림을 받는 쪽은 이 잠금을 다시 잡지 않는다.
  */
 @Component
 class ConnectionTracker(private val events: ApplicationEventPublisher) {
-    private val sessions = ConcurrentHashMap<UUID, MutableSet<String>>()
+    private val sessions = HashMap<UUID, MutableSet<String>>()
 
     @EventListener
     fun onConnect(event: SessionConnectEvent) {
         val user = event.user as? StompUser ?: return
         val sessionId = StompHeaderAccessor.wrap(event.message).sessionId ?: return
-        var first = false
-        sessions.compute(user.userId) { _, set ->
-            (set ?: ConcurrentHashMap.newKeySet()).also {
-                first = it.isEmpty()
-                it.add(sessionId)
-            }
+        synchronized(this) {
+            val set = sessions.getOrPut(user.userId) { HashSet() }
+            val first = set.isEmpty()
+            set.add(sessionId)
+            if (first) events.publishEvent(UserConnectedEvent(user.userId))
         }
-        if (first) events.publishEvent(UserConnectedEvent(user.userId))
     }
 
     @EventListener
     fun onDisconnect(event: SessionDisconnectEvent) {
         val user = event.user as? StompUser ?: return
-        var last = false
-        sessions.computeIfPresent(user.userId) { _, set ->
-            set.remove(event.sessionId)
-            last = set.isEmpty()
-            if (last) null else set
+        synchronized(this) {
+            val set = sessions[user.userId] ?: return
+            if (!set.remove(event.sessionId)) return
+            if (set.isEmpty()) {
+                sessions.remove(user.userId)
+                events.publishEvent(UserDisconnectedEvent(user.userId))
+            }
         }
-        if (last) events.publishEvent(UserDisconnectedEvent(user.userId))
     }
 
+    @Synchronized
     fun isConnected(userId: UUID): Boolean = sessions[userId]?.isNotEmpty() == true
+
+    /** 연결이 하나도 없으면 [action]을 한다. 확인과 실행 사이에 다시 연결돼 순서가 꼬이지 않게 한 번에 */
+    @Synchronized
+    fun ifDisconnected(userId: UUID, action: () -> Unit) {
+        if (sessions[userId].isNullOrEmpty()) action()
+    }
 }
