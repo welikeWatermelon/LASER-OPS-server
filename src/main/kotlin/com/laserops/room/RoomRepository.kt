@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 방 상태는 Redis에 둔다 (docs/spec.md 데이터 모델 Redis).
- * - room:{code}          해시: mode, host, maxPlayers, state, createdAt, 대결 규칙(wager, bestOf, roundSeconds, evenFooting)
+ * - room:{code}          해시: mode, host, maxPlayers, state, createdAt, version(바뀔 때마다 +1), 대결 규칙(wager, bestOf, roundSeconds, evenFooting)
  * - room:{code}:players  해시: userId → {"nickname","joinedAtMs","ready","weaponCode"}
  * - user:{userId}:room   문자열: 그 사용자가 지금 들어가 있는 방 코드 (방장이든 손님이든 한 방만)
  *
@@ -79,10 +79,9 @@ class RoomRepository(
             ),
         )
 
-    /** 방장이 나가면 방이 없어진다. 방에 없던 사람이면 아무것도 안 한다 */
-    fun leave(code: String, userId: UUID) {
-        redis.execute(LEAVE, listOf(roomKey(code), playersKey(code), userRoomKey(userId)), userId.toString(), code)
-    }
+    /** 방장이 나가면 방이 없어진다. 방에 없던 사람이면 아무것도 안 하고 false */
+    fun leave(code: String, userId: UUID): Boolean =
+        (redis.execute(LEAVE, listOf(roomKey(code), playersKey(code), userRoomKey(userId)), userId.toString(), code) ?: 0L) > 0L
 
     /** 사용자가 지금 들어가 있는 방 코드 (방이 이미 사라졌을 수도 있다) */
     fun currentRoomCode(userId: UUID): String? = redis.opsForValue().get(userRoomKey(userId))
@@ -103,6 +102,7 @@ class RoomRepository(
             state = RoomState.valueOf(room.getValue("state")),
             hostId = hostId,
             maxPlayers = room.getValue("maxPlayers").toInt(),
+            version = room["version"]?.toLong() ?: 0L,
             players = players.sortedWith(compareBy<RoomPlayer> { it.userId != hostId }.thenBy { it.joinedAtMs }),
             settings = DuelSettings(
                 wager = room["wager"] ?: DEFAULT_SETTINGS.wager,
@@ -143,7 +143,9 @@ class RoomRepository(
                     redis.call('DEL', roomKey, playersKey)
                     return 2
                 end
-                return redis.call('HDEL', playersKey, userId)
+                local removed = redis.call('HDEL', playersKey, userId)
+                if removed == 1 then redis.call('HINCRBY', roomKey, 'version', 1) end
+                return removed
             end
         """
 
@@ -152,7 +154,7 @@ class RoomRepository(
             if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
             local previous = redis.call('GET', KEYS[3])
             if previous then leave_room(previous, ARGV[2]) end
-            redis.call('HSET', KEYS[1], 'mode', ARGV[1], 'host', ARGV[2], 'maxPlayers', ARGV[3], 'state', 'WAITING', 'createdAt', ARGV[4])
+            redis.call('HSET', KEYS[1], 'mode', ARGV[1], 'host', ARGV[2], 'maxPlayers', ARGV[3], 'state', 'WAITING', 'createdAt', ARGV[4], 'version', 1)
             redis.call('EXPIRE', KEYS[1], ARGV[5])
             redis.call('DEL', KEYS[2])
             redis.call('HSET', KEYS[2], ARGV[2], ARGV[6])
@@ -174,6 +176,7 @@ class RoomRepository(
             if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 'NOT_WAITING' end
             if redis.call('HLEN', KEYS[2]) >= tonumber(redis.call('HGET', KEYS[1], 'maxPlayers')) then return 'FULL' end
             redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
+            redis.call('HINCRBY', KEYS[1], 'version', 1)
             redis.call('EXPIRE', KEYS[1], ARGV[3])
             redis.call('EXPIRE', KEYS[2], ARGV[3])
             for _, member in ipairs(redis.call('HKEYS', KEYS[2])) do
@@ -191,6 +194,7 @@ class RoomRepository(
             if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 'NOT_WAITING' end
             if #ARGV > 1 then
                 redis.call('HSET', KEYS[1], unpack(ARGV, 2))
+                redis.call('HINCRBY', KEYS[1], 'version', 1)
                 -- 규칙이 바뀌면 다시 확인하도록 모두의 준비를 푼다
                 local playersKey = KEYS[1] .. ':players'
                 local all = redis.call('HGETALL', playersKey)
@@ -215,8 +219,9 @@ class RoomRepository(
             if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 'NOT_WAITING' end
             local player = cjson.decode(raw)
             player.ready = (ARGV[2] == 'true')
-            if ARGV[3] ~= '' then player.weaponCode = ARGV[3] end
+            if player.ready then player.weaponCode = ARGV[3] else player.weaponCode = cjson.null end
             redis.call('HSET', KEYS[2], ARGV[1], cjson.encode(player))
+            redis.call('HINCRBY', KEYS[1], 'version', 1)
             return 'UPDATED'
             """.trimIndent(),
             String::class.java,

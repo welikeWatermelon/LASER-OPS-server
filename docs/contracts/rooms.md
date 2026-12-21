@@ -16,6 +16,7 @@
   "code": "4821",
   "mode": "DUEL",
   "state": "WAITING",
+  "version": 3,
   "maxPlayers": 2,
   "players": [
     { "nickname": "게스트10829494", "isHost": true, "isMe": true },
@@ -32,7 +33,8 @@
 | `code` | 4자리 숫자 문자열 (`0042`처럼 0으로 시작할 수 있다. 숫자로 바꾸지 말 것) |
 | `mode` | 지금은 `DUEL`만 |
 | `state` | 지금은 `WAITING`만. 시작·종료는 DUEL-04에서 추가 |
-| `players` | 방장이 맨 앞, 그다음 들어온 순서. 다른 사람의 사용자 id는 주지 않는다 |
+| `version` | 방이 바뀔 때마다 1씩 커진다. 실시간 `ROOM_STATE`와 같은 값 (`realtime.md`) |
+| `players` | 방장이 맨 앞, 그다음 들어온 순서. 사람마다 `nickname`, `isHost`, `isMe`, `ready`. 다른 사람의 사용자 id는 주지 않는다 |
 | `settings` | 대결 규칙. 아래 "PATCH /rooms/{code}/settings" 참고. 새 방은 `wager` `""`, `bestOf` 3, `roundSeconds` 90, `evenFooting` false |
 | `joinUrl` | QR과 카톡 공유에 넣는 링크. 지금은 앱 딥링크 `laserops://join/{code}`. 도메인이 생기면 https 링크로 바뀐다 (앱이 없으면 스토어로 보내기 위해) |
 | `expiresAt` | 이때까지 아무도 안 들어오면 방이 사라진다. 누가 들어올 때마다 30분으로 다시 늘어난다 |

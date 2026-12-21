@@ -1,5 +1,7 @@
 package com.laserops.auth
 
+import com.laserops.common.InboundStompInterceptor
+import com.laserops.common.StompUser
 import org.springframework.core.annotation.Order
 import org.springframework.http.HttpStatus
 import org.springframework.http.server.ServerHttpRequest
@@ -8,7 +10,6 @@ import org.springframework.messaging.Message
 import org.springframework.messaging.MessageChannel
 import org.springframework.messaging.simp.stomp.StompCommand
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor
-import org.springframework.messaging.support.ChannelInterceptor
 import org.springframework.messaging.support.MessageHeaderAccessor
 import org.springframework.stereotype.Component
 import org.springframework.web.socket.WebSocketHandler
@@ -16,11 +17,6 @@ import org.springframework.web.socket.server.HandshakeInterceptor
 import org.springframework.web.socket.server.support.DefaultHandshakeHandler
 import java.security.Principal
 import java.util.UUID
-
-/** WebSocket 세션의 사용자. name은 사용자 id 문자열이다 (`/user/...` 개인 메시지 주소에 쓰인다) */
-data class StompUser(val userId: UUID) : Principal {
-    override fun getName(): String = userId.toString()
-}
 
 /**
  * WebSocket 인증은 연결을 여는 HTTP 요청(`GET /ws`)에서 한다 (docs/contracts/realtime.md).
@@ -59,16 +55,25 @@ class StompUserHandshakeHandler : DefaultHandshakeHandler() {
         attributes[ActiveUserHandshakeInterceptor.USER_ATTRIBUTE] as? StompUser
 }
 
-/** 사용자가 정해지지 않은 세션의 구독·전송은 버린다 (정상 경로에서는 일어나지 않는다) */
+/**
+ * - 사용자가 정해지지 않은 세션의 구독·전송은 버린다 (정상 경로에서는 일어나지 않는다)
+ * - **앱은 `/app/...`으로만 보낼 수 있다.** `/topic`, `/queue`, `/user/...`로 직접 보내면 다른 사람에게
+ *   가짜 방 상태나 오류를 뿌릴 수 있으므로 버린다 (승패는 서버가 확정한다는 원칙)
+ */
 @Component
 @Order(0)
-class StompAuthInterceptor : ChannelInterceptor {
+class StompAuthInterceptor : InboundStompInterceptor {
 
     override fun preSend(message: Message<*>, channel: MessageChannel): Message<*>? {
         val accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor::class.java) ?: return message
         return when (accessor.command) {
-            StompCommand.SUBSCRIBE, StompCommand.SEND -> message.takeIf { accessor.user is StompUser }
+            StompCommand.SUBSCRIBE -> message.takeIf { accessor.user is StompUser }
+            StompCommand.SEND -> message.takeIf { accessor.user is StompUser && accessor.destination.orEmpty().startsWith(APP_PREFIX) }
             else -> message
         }
+    }
+
+    private companion object {
+        const val APP_PREFIX = "/app/"
     }
 }

@@ -18,8 +18,11 @@ sealed class RoomResult {
     data object UnknownWeapon : RoomResult()
 }
 
-/** 방 상태가 바뀌었다. [RoomBroadcaster]가 받아 방 사람들에게 알린다 */
-data class RoomChangedEvent(val code: String)
+/**
+ * 방 상태가 바뀌었다. [RoomBroadcaster]가 받아 방 사람들에게 알린다.
+ * [formerMembers]: 이번 변경으로 방에서 빠진 사람들 (나간 사람, 닫힌 방에 있던 사람). 이들에게도 마지막으로 한 번 알린다
+ */
+data class RoomChangedEvent(val code: String, val formerMembers: Set<UUID> = emptySet())
 
 /** 설정 일부만 바꾸는 요청. null인 항목은 그대로 둔다 */
 data class DuelSettingsChange(
@@ -126,16 +129,17 @@ class RoomService(
     fun create(mode: RoomMode, hostId: UUID, hostNickname: String): Room {
         // 다른 방에 있었다면 그 방 사람들에게도 알린다 (만들기 스크립트가 그 방에서 나온다)
         val previous = rooms.currentRoomCode(hostId)
+        val previousMembers = previous?.let { findRoom(it) }?.players?.map { it.userId }?.toSet().orEmpty()
         val host = RoomPlayer(hostId, hostNickname, clock.millis())
         repeat(MAX_CODE_ATTEMPTS) {
             val code = "%04d".format(random.nextInt(10_000))
             if (rooms.createIfAbsent(code, mode, host, ttlSeconds)) {
-                previous?.takeIf { it != code }?.let { events.publishEvent(RoomChangedEvent(it)) }
+                previous?.takeIf { it != code }?.let { events.publishEvent(RoomChangedEvent(it, previousMembers)) }
                 // 같은 사람이 동시에 또 만들었으면 방금 만든 방은 이미 닫혔을 수 있다 (나중 요청이 이긴다).
                 // 그때는 남아 있는 방을 주고, 그 사이에 그것마저 바뀌었으면 만든 그대로를 돌려준다. 어느 쪽이든 오류는 아니다
                 return rooms.find(code, clock.instant())
                     ?: rooms.currentRoomCode(hostId)?.let { rooms.find(it, clock.instant()) }
-                    ?: Room(code, mode, RoomState.WAITING, hostId, mode.maxPlayers, listOf(host), DuelSettings(), clock.instant().plusSeconds(ttlSeconds))
+                    ?: Room(code, mode, RoomState.WAITING, hostId, mode.maxPlayers, 1, listOf(host), DuelSettings(), clock.instant().plusSeconds(ttlSeconds))
             }
         }
         throw RoomCodeExhaustedException()
@@ -182,6 +186,8 @@ class RoomService(
      */
     fun setReady(code: String, userId: UUID, ready: Boolean, weaponCode: String?): RoomResult {
         if (!isValidCode(code)) return RoomResult.NotFound
+        val room = findRoom(code) ?: return RoomResult.NotFound
+        if (room.players.none { it.userId == userId }) return RoomResult.NotInRoom
         if (ready) {
             val weapons = gameConfigs.currentConfig()?.weapons.orEmpty().map { it.code }.toSet()
             if (weaponCode == null || weaponCode !in weapons) return RoomResult.UnknownWeapon
@@ -200,8 +206,11 @@ class RoomService(
     /** 나가기. 방장이 나가면 방이 닫힌다. 없는 방·없던 사람이어도 조용히 끝난다 */
     fun leave(code: String, userId: UUID) {
         if (!isValidCode(code)) return
-        rooms.leave(code, userId)
-        events.publishEvent(RoomChangedEvent(code))
+        val members = findRoom(code)?.players?.map { it.userId }?.toSet().orEmpty()
+        if (rooms.leave(code, userId)) {
+            // 방장이 나가 방이 닫혔으면 남아 있던 사람 모두, 아니면 나간 사람에게도 마지막 상태를 보낸다
+            events.publishEvent(RoomChangedEvent(code, members))
+        }
     }
 
     /** 이 사람이 이 방에 들어가 있는지 (실시간 구독 권한 확인용) */

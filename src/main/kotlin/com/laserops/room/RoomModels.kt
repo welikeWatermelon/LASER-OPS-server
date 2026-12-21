@@ -44,6 +44,8 @@ data class Room(
     val state: RoomState,
     val hostId: UUID,
     val maxPlayers: Int,
+    /** 방이 바뀔 때마다 1씩 커진다. 앱은 이보다 작은 상태가 늦게 오면 버린다 */
+    val version: Long,
     /** 들어온 순서. 방장이 맨 앞 */
     val players: List<RoomPlayer>,
     val settings: DuelSettings,
