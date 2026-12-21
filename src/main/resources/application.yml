@@ -1,0 +1,14 @@
+spring:
+  application:
+    name: laser-ops-server
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate # 스키마는 Flyway로만 바꾼다
+  datasource:
+    hikari:
+      connection-timeout: 3000 # ms. DB가 죽었을 때 /health가 오래 멈추지 않게 (기본 30초)
+  data:
+    redis:
+      connect-timeout: 2s
+      timeout: 2s

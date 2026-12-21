@@ -5,7 +5,7 @@ AR 레이저 태그 앱 LASER OPS의 백엔드. 첫 출시 목표는 1:1 대결�
 
 ## 스택
 
-- Kotlin + Spring Boot 3.x, Gradle Kotlin DSL, JDK 21
+- Kotlin + Spring Boot 4.2.1, Gradle Kotlin DSL, JDK 21
 - PostgreSQL(오래 남는 데이터, Flyway), Redis(게임 중 상태), WebSocket(STOMP)
 - 모놀리식으로 시작하고 패키지로 모듈을 나눈다
 
