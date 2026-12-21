@@ -173,6 +173,8 @@ class RateLimitFilter(
             RateRule("room-join", "POST", Regex("^/rooms/[^/]+/join$"), limit = 20, window = Duration.ofMinutes(1)),
             // 같은 사람의 랭킹 기록 반복 제출 (ranking.md 나중에 할 것)
             RateRule("ranking-submit", "POST", Regex("^/ranking/runs$"), limit = 30, window = Duration.ofMinutes(10)),
+            // 스토리 결과: 오프라인에서 쌓인 걸 한꺼번에 보낼 수 있어서 랭킹보다 넉넉히
+            RateRule("story-submit", "POST", Regex("^/story/results$"), limit = 60, window = Duration.ofMinutes(10)),
             // 그 밖의 모든 요청
             RateRule("any", null, Regex("^/.*$"), limit = 300, window = Duration.ofMinutes(1)),
         )

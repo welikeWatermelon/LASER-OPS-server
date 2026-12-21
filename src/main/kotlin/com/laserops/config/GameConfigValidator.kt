@@ -12,7 +12,6 @@ object GameConfigValidator {
         if (config.version < 1) add("version은 1 이상")
         if (config.weapons.isEmpty()) add("weapons가 비었음")
         if (config.enemies.isEmpty()) add("enemies가 비었음")
-        if (!config.stages.isArray) add("stages는 배열")
 
         config.weapons.forEachIndexed { i, w ->
             if (w.code.isBlank() || w.name.isBlank()) add("weapons[$i]: code·name이 비었음")
@@ -27,6 +26,7 @@ object GameConfigValidator {
         }
         duplicates(config.weapons.map { it.code }).forEach { add("weapons code 중복: $it") }
         duplicates(config.enemies.map { it.code }).forEach { add("enemies code 중복: $it") }
+        StoryStages.parse(config.stages, config.enemies.map { it.code }.toSet(), this)
     }
 
     private fun duplicates(codes: List<String>) = codes.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
