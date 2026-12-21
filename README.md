@@ -107,6 +107,8 @@ curl -s -X POST http://localhost:8080/rooms -H "Authorization: Bearer <accessTok
 curl -s -X POST http://localhost:8080/rooms/<code>/join -H "Authorization: Bearer <다른 사람 accessToken>"
 ```
 
+실시간 대기실(WebSocket STOMP, `docs/contracts/realtime.md`)은 `ws://localhost:8080/ws`에 연결할 때 `Authorization: Bearer <accessToken>` 헤더를 붙여요.
+
 로그인 없이 부를 수 있는 건 `/health`, `/actuator/health`, `/config/game`, `/auth/guest`, `/auth/refresh`뿐이고, 나머지는 토큰이 필요해요 (`docs/contracts/auth.md`).
 
 `bootRun`은 `local` 프로필로 실행되고 접속 정보는 `infra/.env.example` 기본값이에요. 서버가 `infra/.env`를 직접 읽지는 않으니, 값을 바꿨다면 같은 이름의 환경변수로 넘겨요 (UCRT64, 레포 루트):

@@ -33,13 +33,14 @@ data class DuelSettingsRequest(
 
 data class DuelSettingsView(val wager: String, val bestOf: Int, val roundSeconds: Int, val evenFooting: Boolean)
 
-data class RoomPlayerView(val nickname: String, val isHost: Boolean, val isMe: Boolean)
+data class RoomPlayerView(val nickname: String, val isHost: Boolean, val isMe: Boolean, val ready: Boolean)
 
 /** 계약: docs/contracts/rooms.md. 다른 사람의 사용자 id는 내려주지 않는다 */
 data class RoomView(
     val code: String,
     val mode: RoomMode,
     val state: RoomState,
+    val version: Long,
     val maxPlayers: Int,
     val players: List<RoomPlayerView>,
     val settings: DuelSettingsView,
@@ -84,6 +85,8 @@ class RoomController(
             RoomResult.NotWaiting -> error(HttpStatus.CONFLICT, "ROOM_NOT_WAITING", "이미 시작한 방입니다")
             RoomResult.InOtherRoom -> error(HttpStatus.CONFLICT, "ALREADY_IN_OTHER_ROOM", "다른 방에서 먼저 나와 주세요")
             RoomResult.NotHost -> error(HttpStatus.FORBIDDEN, "NOT_HOST", "방장만 할 수 있습니다")
+            RoomResult.NotInRoom -> error(HttpStatus.FORBIDDEN, "NOT_IN_ROOM", "방에 들어와 있지 않습니다")
+            RoomResult.UnknownWeapon -> error(HttpStatus.BAD_REQUEST, "UNKNOWN_WEAPON", "없는 무기입니다")
         }
 
     /** 대결 규칙 바꾸기 (DUEL-02). 방장만 */
@@ -114,8 +117,9 @@ class RoomController(
         code = room.code,
         mode = room.mode,
         state = room.state,
+        version = room.version,
         maxPlayers = room.maxPlayers,
-        players = room.players.map { RoomPlayerView(it.nickname, isHost = it.userId == room.hostId, isMe = it.userId == viewerId) },
+        players = room.players.map { RoomPlayerView(it.nickname, isHost = it.userId == room.hostId, isMe = it.userId == viewerId, ready = it.ready) },
         settings = room.settings.let { DuelSettingsView(it.wager, it.bestOf, it.roundSeconds, it.evenFooting) },
         joinUrl = properties.joinUrl(room.code),
         expiresAt = room.expiresAt,

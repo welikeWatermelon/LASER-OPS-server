@@ -1,5 +1,7 @@
 package com.laserops.room
 
+import com.laserops.config.GameConfigService
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import java.security.SecureRandom
 import java.time.Clock
@@ -12,7 +14,15 @@ sealed class RoomResult {
     data object NotWaiting : RoomResult()
     data object InOtherRoom : RoomResult()
     data object NotHost : RoomResult()
+    data object NotInRoom : RoomResult()
+    data object UnknownWeapon : RoomResult()
 }
+
+/**
+ * 방 상태가 바뀌었다. [RoomBroadcaster]가 받아 방 사람들에게 알린다.
+ * [formerMembers]: 이번 변경으로 방에서 빠진 사람들 (나간 사람, 닫힌 방에 있던 사람). 이들에게도 마지막으로 한 번 알린다
+ */
+data class RoomChangedEvent(val code: String, val formerMembers: Set<UUID> = emptySet())
 
 /** 설정 일부만 바꾸는 요청. null인 항목은 그대로 둔다 */
 data class DuelSettingsChange(
@@ -96,12 +106,16 @@ class RoomCodeExhaustedException : RuntimeException("빈 방 코드를 찾지 �
 /** 다른 모듈(나중의 match)이 방을 볼 때 쓰는 입구 */
 interface RoomQueryService {
     fun findRoom(code: String): Room?
+
+    fun isMember(code: String, userId: UUID): Boolean
 }
 
 @Service
 class RoomService(
     private val rooms: RoomRepository,
     private val properties: RoomProperties,
+    private val gameConfigs: GameConfigService,
+    private val events: ApplicationEventPublisher,
     private val clock: Clock,
 ) : RoomQueryService {
 
@@ -113,15 +127,19 @@ class RoomService(
      * 코드는 4자리 숫자를 무작위로 골라, 쓰고 있지 않은 것이 나올 때까지 몇 번 다시 뽑는다.
      */
     fun create(mode: RoomMode, hostId: UUID, hostNickname: String): Room {
+        // 다른 방에 있었다면 그 방 사람들에게도 알린다 (만들기 스크립트가 그 방에서 나온다)
+        val previous = rooms.currentRoomCode(hostId)
+        val previousMembers = previous?.let { findRoom(it) }?.players?.map { it.userId }?.toSet().orEmpty()
         val host = RoomPlayer(hostId, hostNickname, clock.millis())
         repeat(MAX_CODE_ATTEMPTS) {
             val code = "%04d".format(random.nextInt(10_000))
             if (rooms.createIfAbsent(code, mode, host, ttlSeconds)) {
+                previous?.takeIf { it != code }?.let { events.publishEvent(RoomChangedEvent(it, previousMembers)) }
                 // 같은 사람이 동시에 또 만들었으면 방금 만든 방은 이미 닫혔을 수 있다 (나중 요청이 이긴다).
                 // 그때는 남아 있는 방을 주고, 그 사이에 그것마저 바뀌었으면 만든 그대로를 돌려준다. 어느 쪽이든 오류는 아니다
                 return rooms.find(code, clock.instant())
                     ?: rooms.currentRoomCode(hostId)?.let { rooms.find(it, clock.instant()) }
-                    ?: Room(code, mode, RoomState.WAITING, hostId, mode.maxPlayers, listOf(host), DuelSettings(), clock.instant().plusSeconds(ttlSeconds))
+                    ?: Room(code, mode, RoomState.WAITING, hostId, mode.maxPlayers, 1, listOf(host), DuelSettings(), clock.instant().plusSeconds(ttlSeconds))
             }
         }
         throw RoomCodeExhaustedException()
@@ -133,8 +151,11 @@ class RoomService(
     fun join(code: String, userId: UUID, nickname: String): RoomResult {
         if (!isValidCode(code)) return RoomResult.NotFound
         return when (rooms.join(code, RoomPlayer(userId, nickname, clock.millis()), ttlSeconds)) {
-            JoinOutcome.JOINED, JoinOutcome.ALREADY_IN ->
+            JoinOutcome.JOINED -> {
+                events.publishEvent(RoomChangedEvent(code))
                 rooms.find(code, clock.instant())?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
+            }
+            JoinOutcome.ALREADY_IN -> rooms.find(code, clock.instant())?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
             JoinOutcome.NOT_FOUND -> RoomResult.NotFound
             JoinOutcome.FULL -> RoomResult.Full
             JoinOutcome.NOT_WAITING -> RoomResult.NotWaiting
@@ -149,17 +170,52 @@ class RoomService(
     fun updateSettings(code: String, userId: UUID, change: DuelSettingsChange): RoomResult {
         if (!isValidCode(code)) return RoomResult.NotFound
         return when (rooms.updateSettings(code, userId, change.fields())) {
-            UpdateOutcome.UPDATED -> findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
+            UpdateOutcome.UPDATED -> {
+                events.publishEvent(RoomChangedEvent(code))
+                findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
+            }
             UpdateOutcome.NOT_FOUND -> RoomResult.NotFound
             UpdateOutcome.NOT_HOST -> RoomResult.NotHost
             UpdateOutcome.NOT_WAITING -> RoomResult.NotWaiting
         }
     }
 
+    /**
+     * 준비 / 준비 풀기 (WebSocket READY). 준비할 때는 쓸 무기를 고른다.
+     * 무기는 지금 배포 중인 설정에 있는 것만 받는다.
+     */
+    fun setReady(code: String, userId: UUID, ready: Boolean, weaponCode: String?): RoomResult {
+        if (!isValidCode(code)) return RoomResult.NotFound
+        val room = findRoom(code) ?: return RoomResult.NotFound
+        if (room.players.none { it.userId == userId }) return RoomResult.NotInRoom
+        if (ready) {
+            val weapons = gameConfigs.currentConfig()?.weapons.orEmpty().map { it.code }.toSet()
+            if (weaponCode == null || weaponCode !in weapons) return RoomResult.UnknownWeapon
+        }
+        return when (rooms.setReady(code, userId, ready, if (ready) weaponCode else null)) {
+            ReadyOutcome.UPDATED -> {
+                events.publishEvent(RoomChangedEvent(code))
+                findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
+            }
+            ReadyOutcome.NOT_FOUND -> RoomResult.NotFound
+            ReadyOutcome.NOT_IN_ROOM -> RoomResult.NotInRoom
+            ReadyOutcome.NOT_WAITING -> RoomResult.NotWaiting
+        }
+    }
+
     /** 나가기. 방장이 나가면 방이 닫힌다. 없는 방·없던 사람이어도 조용히 끝난다 */
     fun leave(code: String, userId: UUID) {
-        if (isValidCode(code)) rooms.leave(code, userId)
+        if (!isValidCode(code)) return
+        val members = findRoom(code)?.players?.map { it.userId }?.toSet().orEmpty()
+        if (rooms.leave(code, userId)) {
+            // 방장이 나가 방이 닫혔으면 남아 있던 사람 모두, 아니면 나간 사람에게도 마지막 상태를 보낸다
+            events.publishEvent(RoomChangedEvent(code, members))
+        }
     }
+
+    /** 이 사람이 이 방에 들어가 있는지 (실시간 구독 권한 확인용) */
+    override fun isMember(code: String, userId: UUID): Boolean =
+        findRoom(code)?.players?.any { it.userId == userId } == true
 
     companion object {
         private const val MAX_CODE_ATTEMPTS = 20
