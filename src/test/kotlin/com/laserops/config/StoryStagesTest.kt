@@ -35,6 +35,17 @@ class StoryStagesTest {
     }
 
     @Test
+    fun `브리핑은 선택, 300자 이하 문자열`() {
+        fun stage(briefing: String) =
+            """[{"code":"1-1","chapter":1,"order":1,"name":"a",$briefing"waves":[{"enemies":[{"code":"DUMMY","count":1}]}]}]"""
+        assertThat(problems(stage(""))).isEmpty()
+        assertThat(problems(stage(""""briefing":null,"""))).isEmpty()
+        assertThat(StoryStages.parse(json.readTree(stage(""""briefing":"출격하라",""")), enemies)!![0].briefing).isEqualTo("출격하라")
+        assertThat(problems(stage(""""briefing":3,"""))).isNotEmpty()
+        assertThat(problems(stage(""""briefing":"${"가".repeat(301)}","""))).isNotEmpty()
+    }
+
+    @Test
     fun `빈 배열은 통과`() {
         assertThat(problems("[]")).isEmpty()
     }

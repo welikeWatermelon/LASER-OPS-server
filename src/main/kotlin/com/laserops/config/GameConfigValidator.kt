@@ -28,7 +28,16 @@ object GameConfigValidator {
             // 랭킹 기록의 처치 목록이 이 모양만 받는다
             if (!CODE.matches(e.code)) add("enemies[$i]: code는 영문 대문자·숫자·_ 1~32자")
             if (e.points !in 1..EnemyStat.MAX_POINTS) add("enemies[$i] ${e.code}: points는 1 ~ ${EnemyStat.MAX_POINTS}")
+            if (e.role !in EnemyStat.ROLES) add("enemies[$i] ${e.code}: role은 ${EnemyStat.ROLES.joinToString("·")}")
+            if (!(e.speedMps > 0 && e.speedMps <= 5)) add("enemies[$i] ${e.code}: speedMps는 0 초과 5 이하")
+            // 적은 플레이어 주변 2~5m에 나온다 (spec SGL-01)
+            if (!(e.stopDistanceM >= 0.5 && e.stopDistanceM <= 5)) add("enemies[$i] ${e.code}: stopDistanceM은 0.5 ~ 5")
+            if (e.attackEveryMs !in 500..60_000) add("enemies[$i] ${e.code}: attackEveryMs는 500 ~ 60000")
+            if (e.attackDamage !in 0..100) add("enemies[$i] ${e.code}: attackDamage는 0 ~ 100")
+            if (e.attackWarnMs !in 0..e.attackEveryMs) add("enemies[$i] ${e.code}: attackWarnMs는 0 ~ attackEveryMs")
+            if (e.rankingWeight !in 0..100) add("enemies[$i] ${e.code}: rankingWeight는 0 ~ 100")
         }
+        if (config.enemies.isNotEmpty() && config.enemies.none { it.rankingWeight > 0 }) add("랭킹에 나올 적이 없음 (rankingWeight > 0인 적이 하나 이상)")
         duplicates(config.weapons.map { it.code }).forEach { add("weapons code 중복: $it") }
         duplicates(config.enemies.map { it.code }).forEach { add("enemies code 중복: $it") }
         StoryStages.parse(config.stages, config.enemies.map { it.code }.toSet(), this)
