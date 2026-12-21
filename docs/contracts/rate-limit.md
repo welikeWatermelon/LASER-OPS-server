@@ -25,6 +25,8 @@
 | `POST /rooms/{code}/join` | 사용자 | 1분에 20번 |
 | `POST /ranking/runs` | 사용자 | 10분에 30번 |
 | `POST /story/results` | 사용자 | 10분에 60번 |
+| `POST /auth/social` | IP | 1분에 30번 |
+| `PATCH /me` (닉네임) | 사용자 | 1시간에 10번 |
 | 그 밖의 모든 요청 | 사용자 (로그인 전이면 IP) | 1분에 300번 |
 
 - 시간 창은 고정 창이다 (예: 1분 창이면 매 분 0초에 다시 센다)

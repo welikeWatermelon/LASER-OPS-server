@@ -15,6 +15,8 @@ object GameConfigValidator {
 
         config.weapons.forEachIndexed { i, w ->
             if (w.code.isBlank() || w.name.isBlank()) add("weapons[$i]: code·name이 비었음")
+            // 결과 제출(랭킹·스토리)과 FIRE가 이 모양만 받는다
+            if (!WEAPON_CODE.matches(w.code)) add("weapons[$i]: code는 영문 대문자·숫자·_ 1~32자")
             if (w.damage <= 0 || w.rpm <= 0 || w.magazineSize <= 0 || w.reloadMs <= 0) {
                 add("weapons[$i] ${w.code}: damage·rpm·magazineSize·reloadMs는 1 이상")
             }
@@ -28,6 +30,8 @@ object GameConfigValidator {
         duplicates(config.enemies.map { it.code }).forEach { add("enemies code 중복: $it") }
         StoryStages.parse(config.stages, config.enemies.map { it.code }.toSet(), this)
     }
+
+    private val WEAPON_CODE = Regex("^[A-Z0-9_]{1,32}$")
 
     private fun duplicates(codes: List<String>) = codes.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
 }

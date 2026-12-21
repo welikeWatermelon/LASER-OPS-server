@@ -26,6 +26,20 @@ laserops:
     jwt-secret: ${JWT_SECRET:}
     access-token-ttl: 1h
     refresh-token-ttl: 60d
+    # 소셜 로그인 (auth.md). client-ids가 비어 있으면 그 로그인은 꺼진다. 키는 환경변수로, 여러 개는 쉼표로
+    social:
+      apple:
+        client-ids: ${APPLE_CLIENT_IDS:} # 앱 번들 ID (예: com.laserops.app)
+        issuers: https://appleid.apple.com
+        jwk-set-uri: https://appleid.apple.com/auth/keys
+      google:
+        client-ids: ${GOOGLE_CLIENT_IDS:} # Web 클라이언트 ID(Android id_token의 aud) + iOS 클라이언트 ID
+        issuers: https://accounts.google.com,accounts.google.com
+        jwk-set-uri: https://www.googleapis.com/oauth2/v3/certs
+      kakao:
+        client-ids: ${KAKAO_CLIENT_IDS:} # 카카오 네이티브 앱 키 (OpenID Connect 켜기)
+        issuers: https://kauth.kakao.com
+        jwk-set-uri: https://kauth.kakao.com/.well-known/jwks.json
   room:
     waiting-ttl: 30m
     # QR·카톡 공유 링크. 도메인이 생기면 https 유니버설 링크로 바꾼다

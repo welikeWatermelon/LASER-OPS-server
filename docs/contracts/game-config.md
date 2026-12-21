@@ -82,6 +82,7 @@ If-None-Match: "3"        (선택. 폰에 저장된 설정의 ETag)
 - `weapons`, `enemies`는 하나 이상. `stages`는 배열
 - `stages`: 위 "스테이지" 모양. `code`와 (chapter, order)는 겹치지 않고, 웨이브의 적 `code`는 `enemies`에 있어야 한다
 - 모든 `code`, `name`은 빈 문자열이 아님. 같은 목록 안에서 `code`는 겹치지 않음
+- 무기 `code`는 영문 대문자·숫자·`_` 1~32자 (랭킹·스토리 결과와 1:1 FIRE가 이 모양만 받는다)
 - `damage`, `rpm`, `magazineSize`, `reloadMs`, `hp`는 1 이상 정수
 - `radiusM`은 0보다 큰 수
 - 무기·적 선택 화면(GAME-05 등)이 생기기 전까지 `weapons[0]`이 기본 무기, `enemies[0]`이 기본 적이다
