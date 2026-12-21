@@ -18,6 +18,8 @@ data class StageDef(
     val name: String,
     val waves: List<StageWave>,
     val stars: StageStarRule,
+    /** 시작 전 작전 브리핑 (스토리 대사). 없으면 null */
+    val briefing: String? = null,
 ) {
     val enemyCount: Int get() = waves.sumOf { wave -> wave.enemies.sumOf { it.count } }
 }
@@ -32,6 +34,7 @@ object StoryStages {
     private val CODE = Regex("^[0-9A-Za-z_-]{1,32}$")
     const val MAX_WAVES = 50
     const val MAX_ENEMIES_PER_WAVE = 200
+    const val MAX_BRIEFING_LENGTH = 300
 
     /** 순서대로 정렬한 스테이지. 모양이 틀렸으면 [problems]에 넣고 null */
     fun parse(stages: JsonNode, enemyCodes: Set<String>, problems: MutableList<String>? = null): List<StageDef>? {
@@ -59,6 +62,11 @@ object StoryStages {
         if (code == null || !CODE.matches(code)) problems.add("$where: code는 영문·숫자·-·_ 1~32자")
         if (name.isNullOrBlank()) problems.add("$where: name이 비었음")
         if (chapter == null || order == null) problems.add("$where: chapter·order는 1 이상 정수")
+        val briefingNode = node.get("briefing")
+        val briefing = briefingNode?.takeUnless { it.isNull }?.let { if (it.isString) it.asString() else null }
+        if (briefingNode != null && !briefingNode.isNull && (briefing == null || briefing.length > MAX_BRIEFING_LENGTH)) {
+            problems.add("$where: briefing은 $MAX_BRIEFING_LENGTH 자 이하 문자열")
+        }
 
         val wavesNode = node.get("waves")
         val waves = mutableListOf<StageWave>()
@@ -92,7 +100,7 @@ object StoryStages {
         } ?: DEFAULT_STARS
 
         if (code == null || name.isNullOrBlank() || chapter == null || order == null) return null
-        return StageDef(code, chapter, order, name, waves, stars)
+        return StageDef(code, chapter, order, name, waves, stars, briefing?.takeIf { it.isNotBlank() && it.length <= MAX_BRIEFING_LENGTH })
     }
 
     private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.asString()

@@ -50,6 +50,13 @@ class GameConfigValidatorTest {
             case("적 코드 소문자") { it.copy(enemies = listOf(e.copy(code = "dummy"))) },
             case("적 점수 0") { it.copy(enemies = listOf(e.copy(points = 0))) },
             case("적 점수 너무 큼") { it.copy(enemies = listOf(e.copy(points = 100_001))) },
+            case("모르는 역할") { it.copy(enemies = listOf(e.copy(role = "NINJA"))) },
+            case("속도 0") { it.copy(enemies = listOf(e.copy(speedMps = 0.0))) },
+            case("멈추는 거리 6m") { it.copy(enemies = listOf(e.copy(stopDistanceM = 6.0))) },
+            case("공격 간격 너무 짧음") { it.copy(enemies = listOf(e.copy(attackEveryMs = 100))) },
+            case("피해 101") { it.copy(enemies = listOf(e.copy(attackDamage = 101))) },
+            case("경고가 간격보다 김") { it.copy(enemies = listOf(e.copy(attackEveryMs = 1000, attackWarnMs = 1001))) },
+            case("랭킹에 나올 적 없음") { it.copy(enemies = listOf(e.copy(rankingWeight = 0))) },
         )
 
         private fun case(name: String, edit: (GameConfig) -> GameConfig): Array<Any> = arrayOf(name, edit)

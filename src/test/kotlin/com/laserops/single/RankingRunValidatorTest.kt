@@ -12,12 +12,13 @@ class RankingRunValidatorTest {
 
     /** 기본 무기: 데미지 100, 300 RPM(0.2초에 한 발) / 드론 hp 100(1발, 100점), 탱커 hp 300(3발, 300점) */
     private val config = GameConfig(
-        version = 1,
+        version = 3,
         publishedAt = Instant.parse("2026-12-21T00:00:00Z"),
         weapons = listOf(WeaponStat("BASIC", "기본", damage = 100, rpm = 300, magazineSize = 30, reloadMs = 1500)),
         enemies = listOf(
             EnemyStat("DUMMY", "연습용 적", hp = 100, radiusM = 0.3),
             EnemyStat("TANK", "탱커", hp = 300, radiusM = 0.5, points = 300),
+            EnemyStat("BOSS", "보스", hp = 300, radiusM = 0.8, points = 3000, role = "BOSS", rankingWeight = 0),
         ),
         stages = JsonNodeFactory.instance.arrayNode(),
     )
@@ -25,7 +26,7 @@ class RankingRunValidatorTest {
     /** 5초 간격으로 드론 10마리 (콤보 없음) = 1000점 */
     private val honestKills = (1..10).map { KillEvent(it * 5_000, "DUMMY") }
     private val honest = RankingRunSubmission(
-        configVersion = 1,
+        configVersion = 3,
         weaponCode = "BASIC",
         score = 1000,
         shots = 40,
@@ -111,5 +112,16 @@ class RankingRunValidatorTest {
     @Test
     fun `점수가 없는 옛 설정은 적마다 100점`() {
         assertThat(EnemyStat("X", "x", hp = 1, radiusM = 0.1).points).isEqualTo(EnemyStat.DEFAULT_POINTS)
+    }
+
+    @Test
+    fun `시즌 전 설정 버전으로 한 기록은 의심`() {
+        assertThat(reasons(honest.copy(configVersion = 2), config.copy(version = 2))).containsExactly("OLD_SEASON_CONFIG")
+    }
+
+    @Test
+    fun `랭킹에 나오지 않는 적(보스)을 잡았다는 기록은 의심`() {
+        val kills = listOf(KillEvent(10_000, "BOSS"))
+        assertThat(reasons(honest.copy(kills = kills, score = 3000, hits = 3))).containsExactly("ENEMY_NOT_IN_RANKING")
     }
 }

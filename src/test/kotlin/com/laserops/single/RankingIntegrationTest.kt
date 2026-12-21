@@ -31,7 +31,7 @@ class RankingIntegrationTest(
     private fun run(runId: UUID = UUID.randomUUID(), overrides: Map<String, Any?> = emptyMap()): Map<String, Any?> =
         mapOf(
             "runId" to runId.toString(),
-            "configVersion" to 1,
+            "configVersion" to 3,
             "weaponCode" to "BASIC",
             // 5초 간격으로 드론 10마리 (콤보 없음, 100점씩)
             "score" to 1000,
@@ -66,10 +66,12 @@ class RankingIntegrationTest(
     }
 
     @Test
-    fun `앱 기본값(버전 0)으로 한 기록도 v1 기준으로 검사해 VALID`() {
-        val runId = UUID.randomUUID()
-        submit(guestToken(), run(runId, mapOf("configVersion" to 0))).andExpect { status { isCreated() } }
-        assertThat(storedStatus(runId)).isEqualTo("VALID")
+    fun `시즌 전 설정(앱 기본값 0 = v1, v2)으로 한 기록은 201이지만 SUSPECT`() {
+        for (version in listOf(0, 2)) {
+            val runId = UUID.randomUUID()
+            submit(guestToken(), run(runId, mapOf("configVersion" to version))).andExpect { status { isCreated() } }
+            assertThat(storedStatus(runId)).isEqualTo("SUSPECT")
+        }
     }
 
     @Test
