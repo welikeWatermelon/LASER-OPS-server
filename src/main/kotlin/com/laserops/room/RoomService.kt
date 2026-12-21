@@ -39,10 +39,11 @@ class RoomService(
         repeat(MAX_CODE_ATTEMPTS) {
             val code = "%04d".format(random.nextInt(10_000))
             if (rooms.createIfAbsent(code, mode, host, ttlSeconds)) {
-                // 같은 사람이 동시에 또 만들었으면 방금 만든 방은 이미 닫혔다. 그때는 남아 있는(나중에 만든) 방을 준다
+                // 같은 사람이 동시에 또 만들었으면 방금 만든 방은 이미 닫혔을 수 있다 (나중 요청이 이긴다).
+                // 그때는 남아 있는 방을 주고, 그 사이에 그것마저 바뀌었으면 만든 그대로를 돌려준다. 어느 쪽이든 오류는 아니다
                 return rooms.find(code, clock.instant())
                     ?: rooms.currentRoomCode(hostId)?.let { rooms.find(it, clock.instant()) }
-                    ?: throw RoomCodeExhaustedException()
+                    ?: Room(code, mode, RoomState.WAITING, hostId, mode.maxPlayers, listOf(host), clock.instant().plusSeconds(ttlSeconds))
             }
         }
         throw RoomCodeExhaustedException()

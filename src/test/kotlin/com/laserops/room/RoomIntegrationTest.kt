@@ -215,7 +215,7 @@ class RoomIntegrationTest(
 
     @Test
     fun `같은 사람이 방 만들기를 동시에 여러 번 눌러도 방은 하나만 남고 500이 없다`() {
-        repeat(20) {
+        repeat(50) {
             val host = guest()
             val start = CountDownLatch(1)
             val pool = Executors.newFixedThreadPool(4)
