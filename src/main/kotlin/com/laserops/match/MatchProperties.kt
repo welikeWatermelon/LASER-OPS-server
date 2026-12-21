@@ -27,6 +27,8 @@ data class MatchProperties(
     val maxShotDelay: Duration = Duration.ofMillis(500),
     /** 서버가 받은 시각 기준으로 한꺼번에 몰려 와도 받아 주는 발사 수 (연사 속도로 다시 찬다) */
     val fireBurst: Int = 3,
+    /** 연결이 끊겨도 이 시간 안에 다시 붙으면 이어서 한다. 넘으면 그 판은 진다 (스펙 10초) */
+    val reconnectGrace: Duration = Duration.ofSeconds(10),
     /** 비긴 판이 계속 나와도 끝나도록 판 수 상한 = bestOf × 이 값 */
     val maxRoundsFactor: Int = 2,
 )

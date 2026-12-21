@@ -1,5 +1,8 @@
 package com.laserops.match
 
+import com.laserops.common.ConnectionTracker
+import com.laserops.common.UserConnectedEvent
+import com.laserops.common.UserDisconnectedEvent
 import com.laserops.config.GameConfigService
 import com.laserops.room.RoomChangedEvent
 import com.laserops.room.RoomMatchLifecycle
@@ -28,6 +31,7 @@ class MatchService(
     private val repository: MatchRepository,
     private val messaging: SimpMessagingTemplate,
     private val properties: MatchProperties,
+    private val connections: ConnectionTracker,
     private val clock: Clock,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -58,6 +62,8 @@ class MatchService(
             }
             matches[event.matchId] = match
             match.start()
+            // 시작하는 사이에 이미 연결이 끊겨 있던 사람 (연결 상태를 읽고 알리는 사이에 바뀌지 않게 한 번에)
+            match.players.forEach { p -> connections.ifDisconnected(p.userId) { match.onDisconnect(p.userId) } }
         } catch (e: Exception) {
             log.error("경기를 열지 못했습니다: room={}", event.code, e)
             matches.remove(event.matchId)
@@ -91,6 +97,7 @@ class MatchService(
             clockSkewMs = properties.clockSkew.toMillis(),
             maxShotDelayMs = properties.maxShotDelay.toMillis(),
             fireBurst = properties.fireBurst,
+            reconnectGraceMs = properties.reconnectGrace.toMillis(),
             maxRounds = room.settings.bestOf * properties.maxRoundsFactor,
         )
         configVersions[event.matchId] = config.version
@@ -107,6 +114,20 @@ class MatchService(
             match.players.firstOrNull { it.userId !in members }?.let { match.forfeit(it.userId) }
         }
     }
+
+    @EventListener
+    fun onUserDisconnected(event: UserDisconnectedEvent) =
+        matches.values.filter { m -> m.players.any { it.userId == event.userId } }.forEach { it.onDisconnect(event.userId) }
+
+    @EventListener
+    fun onUserConnected(event: UserConnectedEvent) =
+        matches.values.filter { m -> m.players.any { it.userId == event.userId } }.forEach { it.onReconnect(event.userId) }
+
+    /** 지금 경기 상태. 진행 중인 경기가 아니거나 경기에 나온 사람이 아니면 null */
+    fun snapshot(matchId: UUID, userId: UUID): MatchStateMessage? = matches[matchId]?.snapshot(userId)
+
+    /** 진행 중인 경기면 나온 사람만 true, 진행 중이 아니면 true (답으로 MATCH_NOT_FOUND를 받게) */
+    fun mayWatch(matchId: UUID, userId: UUID): Boolean = matches[matchId]?.players?.any { it.userId == userId } ?: true
 
     fun fire(matchId: UUID, userId: UUID, shot: Shot): Boolean {
         val match = matches[matchId] ?: return false

@@ -1,21 +1,14 @@
 package com.laserops.room
 
-import com.laserops.common.InboundStompInterceptor
 import com.laserops.common.RealtimeError
 import com.laserops.common.StompUser
+import com.laserops.common.SubscriptionRule
 import org.slf4j.LoggerFactory
-import org.springframework.beans.factory.ObjectProvider
 import org.springframework.context.event.EventListener
-import org.springframework.core.annotation.Order
-import org.springframework.messaging.Message
-import org.springframework.messaging.MessageChannel
 import org.springframework.messaging.handler.annotation.DestinationVariable
 import org.springframework.messaging.handler.annotation.MessageMapping
 import org.springframework.messaging.simp.SimpMessagingTemplate
 import org.springframework.messaging.simp.annotation.SubscribeMapping
-import org.springframework.messaging.simp.stomp.StompCommand
-import org.springframework.messaging.simp.stomp.StompHeaderAccessor
-import org.springframework.messaging.support.MessageHeaderAccessor
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Controller
 import java.security.Principal
@@ -103,36 +96,12 @@ class RoomBroadcaster(
     }
 }
 
-/**
- * 구독 권한.
- * - `/user/queue/...`(나에게만 오는 메시지)는 누구나
- * - `/app/rooms/{code}/state`(지금 상태 한 번)는 그 방에 자리를 잡은 사람만
- * - 그 밖의 주소는 막는다. 막으면 구독을 받지 않고 나에게만 FORBIDDEN을 보낸다 (연결은 유지)
- */
+/** `/app/rooms/{code}/state`(지금 상태 한 번)는 그 방에 자리를 잡은 사람만 구독할 수 있다 */
 @Component
-@Order(10)
-class RoomSubscriptionInterceptor(
-    private val rooms: RoomQueryService,
-    // 메시징 템플릿은 이 인터셉터를 붙이는 설정보다 나중에 만들어지므로 쓸 때 꺼낸다
-    private val messaging: ObjectProvider<SimpMessagingTemplate>,
-) : InboundStompInterceptor {
-
-    override fun preSend(message: Message<*>, channel: MessageChannel): Message<*>? {
-        val accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor::class.java) ?: return message
-        if (accessor.command != StompCommand.SUBSCRIBE) return message
-        val destination = accessor.destination.orEmpty()
-        val user = accessor.user as? StompUser ?: return null
-        if (destination.startsWith("/user/queue/")) return message
-
-        val code = RoomBroadcaster.ROOM_SNAPSHOT.matchEntire(destination)?.groupValues?.get(1)
-        if (code != null && rooms.isMember(code, user.userId)) return message
-
-        messaging.getObject().convertAndSendToUser(
-            user.name,
-            "/queue/errors",
-            RealtimeError(code = "FORBIDDEN", message = "구독할 수 없는 주소입니다: $destination"),
-        )
-        return null
+class RoomSubscriptionRule(private val rooms: RoomQueryService) : SubscriptionRule {
+    override fun allows(destination: String, userId: UUID): Boolean? {
+        val code = RoomBroadcaster.ROOM_SNAPSHOT.matchEntire(destination)?.groupValues?.get(1) ?: return null
+        return rooms.isMember(code, userId)
     }
 }
 
