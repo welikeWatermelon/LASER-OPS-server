@@ -19,12 +19,21 @@ import tools.jackson.databind.json.JsonMapper
 @SpringBootTest
 @AutoConfigureMockMvc
 @TestPropertySource(properties = ["laserops.rate-limit.enabled=true"])
+@org.springframework.context.annotation.Import(RateLimitIntegrationTest.FixedClock::class)
 class RateLimitIntegrationTest(
     @Autowired private val mockMvc: MockMvc,
     @Autowired private val jsonMapper: JsonMapper,
     @Autowired private val redis: StringRedisTemplate,
 ) : PostgresIntegrationTest() {
 
+
+    /** 시계를 고정해 테스트 중에 분이 바뀌어 카운터가 초기화되지 않게 한다 */
+    @org.springframework.boot.test.context.TestConfiguration
+    class FixedClock {
+        @org.springframework.context.annotation.Bean
+        @org.springframework.context.annotation.Primary
+        fun fixedClock(): java.time.Clock = java.time.Clock.fixed(java.time.Instant.parse("2027-01-01T00:00:10Z"), java.time.ZoneOffset.UTC)
+    }
 
     @BeforeEach
     fun resetCounters() {
@@ -37,12 +46,12 @@ class RateLimitIntegrationTest(
     }
 
     @Test
-    fun `게스트는 IP마다 한 시간에 20개까지, 넘으면 429와 Retry-After`() {
-        repeat(20) { guestToken("10.0.0.1") }
+    fun `게스트는 IP마다 한 시간에 100개까지, 넘으면 429와 Retry-After`() {
+        repeat(100) { guestToken("10.0.0.1") }
         val response = mockMvc.post("/auth/guest") { with { it.remoteAddr = "10.0.0.1"; it } }.andReturn().response
         assertThat(response.status).isEqualTo(429)
         assertThat(jsonMapper.readTree(response.contentAsString)["code"].asString()).isEqualTo("TOO_MANY_REQUESTS")
-        assertThat(response.getHeader("Retry-After")!!.toLong()).isBetween(1L, 3600L)
+        assertThat(response.getHeader("Retry-After")!!.toLong()).isEqualTo(3590L)
         // 다른 IP는 영향 없음
         assertThat(mockMvc.post("/auth/guest") { with { it.remoteAddr = "10.0.0.2"; it } }.andReturn().response.status).isEqualTo(201)
     }
@@ -78,5 +87,22 @@ class RateLimitIntegrationTest(
             content = """{"mode":"DUEL"}"""
         }.andReturn().response
         assertThat(blocked.status).isEqualTo(429)
+    }
+
+    @Test
+    fun `인코딩한 경로로 우회하지 못한다`() {
+        repeat(100) { guestToken("10.0.3.1") }
+        val encoded = mockMvc.perform(
+            org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(java.net.URI.create("/auth/gu%65st"))
+                .with { it.remoteAddr = "10.0.3.1"; it },
+        ).andReturn().response
+        assertThat(encoded.status).isEqualTo(429)
+    }
+
+    @Test
+    fun `IPv6는 같은 64비트 앞부분이면 같은 곳으로 센다`() {
+        assertThat(RateLimitFilter.clientKey("2001:db8:1:2:aaaa::1")).isEqualTo(RateLimitFilter.clientKey("2001:db8:1:2:bbbb::9"))
+        assertThat(RateLimitFilter.clientKey("2001:db8:1:3::1")).isNotEqualTo(RateLimitFilter.clientKey("2001:db8:1:2::1"))
+        assertThat(RateLimitFilter.clientKey("10.0.0.1")).isEqualTo("10.0.0.1")
     }
 }

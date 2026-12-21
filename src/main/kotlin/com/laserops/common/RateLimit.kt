@@ -13,14 +13,22 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.boot.security.autoconfigure.web.servlet.SecurityFilterProperties
 import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.data.redis.core.script.RedisScript
+import org.springframework.core.annotation.Order
 import org.springframework.http.HttpStatus
+import org.springframework.messaging.Message
+import org.springframework.messaging.MessageChannel
+import org.springframework.messaging.simp.stomp.StompCommand
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor
+import org.springframework.messaging.support.MessageHeaderAccessor
 import org.springframework.http.MediaType
 import org.springframework.security.core.context.SecurityContextHolder
 import org.springframework.stereotype.Component
 import org.springframework.web.filter.OncePerRequestFilter
+import org.springframework.web.util.UrlPathHelper
 import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 
 @ConfigurationProperties("laserops.rate-limit")
 data class RateLimitProperties(
@@ -109,10 +117,11 @@ class RateLimitFilter(
 
     override fun doFilterInternal(request: HttpServletRequest, response: HttpServletResponse, chain: FilterChain) {
         val limiter = limiterProvider.getObject()
-        val path = request.requestURI.removePrefix(request.contextPath)
+        // 인코딩된 경로(/auth/gu%65st)도 스프링이 실제로 처리하는 경로로 맞춰 센다
+        val path = PATH_HELPER.getPathWithinApplication(request).replace(Regex("/{2,}"), "/")
         val userId = SecurityContextHolder.getContext().authentication
             ?.takeIf { it.isAuthenticated && it.name != "anonymousUser" }?.name
-        val ip = request.remoteAddr ?: "unknown"
+        val ip = clientKey(request.remoteAddr)
 
         for (rule in RULES) {
             if (rule.method != null && !rule.method.equals(request.method, ignoreCase = true)) continue
@@ -132,11 +141,30 @@ class RateLimitFilter(
     }
 
     companion object {
-        /** 위에서부터 모두 검사한다. 하나라도 넘으면 429 */
+        private val PATH_HELPER = UrlPathHelper().apply {
+            setUrlDecode(true)
+            setRemoveSemicolonContent(true)
+        }
+
+        /** IPv6는 /64로 묶는다 (한 기기가 주소를 바꿔 가며 피하지 못하게). IPv4는 그대로 */
+        fun clientKey(remoteAddr: String?): String {
+            val addr = remoteAddr ?: return "unknown"
+            if (!addr.contains(':')) return addr
+            val parsed = runCatching { java.net.InetAddress.getByName(addr) }.getOrNull() ?: return addr
+            val bytes = parsed.address
+            if (bytes.size != 16) return addr
+            return bytes.take(8).joinToString(":", postfix = "::/64") { "%02x".format(it) }
+        }
+
+        /**
+         * 위에서부터 모두 검사한다. 하나라도 넘으면 429.
+         * 앞 규칙은 통과하고 뒤 규칙에서 막혀도 앞 규칙 횟수는 이미 하나 늘어 있다 (한도가 넉넉해서 받아들인다)
+         */
         val RULES = listOf(
-            // 게스트를 마구 만들어 방 코드·닉네임을 고갈시키는 것 막기
-            RateRule("guest-create", "POST", Regex("^/auth/guest$"), limit = 20, window = Duration.ofHours(1), perIp = true),
-            RateRule("token-refresh", "POST", Regex("^/auth/refresh$"), limit = 30, window = Duration.ofMinutes(1), perIp = true),
+            // 게스트를 마구 만들어 방 코드·닉네임을 고갈시키는 것 막기.
+            // 통신사 공유 IP·행사장 와이파이처럼 여러 사람이 한 IP를 쓰는 경우를 생각해 넉넉히 둔다
+            RateRule("guest-create", "POST", Regex("^/auth/guest$"), limit = 100, window = Duration.ofHours(1), perIp = true),
+            RateRule("token-refresh", "POST", Regex("^/auth/refresh$"), limit = 300, window = Duration.ofMinutes(1), perIp = true),
             // 방 만들기: 사용자마다, 그리고 IP마다 (계정을 바꿔 가며 만드는 것)
             RateRule("room-create", "POST", Regex("^/rooms$"), limit = 10, window = Duration.ofMinutes(1)),
             RateRule("room-create-ip", "POST", Regex("^/rooms$"), limit = 30, window = Duration.ofMinutes(1), perIp = true),
@@ -152,28 +180,26 @@ class RateLimitFilter(
 }
 
 /**
- * WebSocket으로 앱이 보내는 프레임(SEND) 수 제한. 사람마다 초당 [SEND_PER_SECOND]개, 한 번에 [SEND_BURST]개까지.
+ * WebSocket으로 앱이 보내는 프레임(SEND) 수 제한. 연결마다 초당 [SEND_PER_SECOND]개, 한 번에 [SEND_BURST]개까지.
  * 넘는 프레임은 버린다. 발사(FIRE)는 경기 판정에서 연사 속도로 따로 묶는다.
+ * 연결(세션)마다 세서, 다시 연결하면서 옛 연결이 늦게 끝나도 새 연결의 횟수를 건드리지 않는다.
  */
 @Component
-@org.springframework.core.annotation.Order(5)
+@Order(5)
 class StompSendRateGuard(private val clock: Clock) : InboundStompInterceptor {
     private class Bucket(var tokens: Double, var updatedAt: Long)
 
-    private val buckets = java.util.concurrent.ConcurrentHashMap<String, Bucket>()
+    private val buckets = ConcurrentHashMap<String, Bucket>()
 
-    override fun preSend(message: org.springframework.messaging.Message<*>, channel: org.springframework.messaging.MessageChannel): org.springframework.messaging.Message<*>? {
-        val accessor = org.springframework.messaging.support.MessageHeaderAccessor.getAccessor(
-            message,
-            org.springframework.messaging.simp.stomp.StompHeaderAccessor::class.java,
-        ) ?: return message
-        if (accessor.command == org.springframework.messaging.simp.stomp.StompCommand.DISCONNECT) {
-            accessor.user?.name?.let { buckets.remove(it) }
+    override fun preSend(message: Message<*>, channel: MessageChannel): Message<*>? {
+        val accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor::class.java) ?: return message
+        val session = accessor.sessionId ?: return message
+        if (accessor.command == StompCommand.DISCONNECT) {
+            buckets.remove(session)
             return message
         }
-        if (accessor.command != org.springframework.messaging.simp.stomp.StompCommand.SEND) return message
-        val name = accessor.user?.name ?: return message
-        return message.takeIf { take(name) }
+        if (accessor.command != StompCommand.SEND) return message
+        return message.takeIf { take(session) }
     }
 
     fun take(key: String): Boolean {
