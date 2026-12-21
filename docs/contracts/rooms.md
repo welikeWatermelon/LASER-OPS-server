@@ -1,0 +1,82 @@
+# 계약: 방 만들기·코드 입장 (DUEL-01)
+
+1:1 대결방을 만들고, 상대가 4자리 코드나 QR로 들어온다. 방 상태는 서버 Redis에 있고 대기 중에만 산다.
+
+- 관련: `docs/spec.md` DUEL-01, 데이터 모델 Redis(`room:{code}` …), 실시간 프로토콜 / `docs/screens.md` 17 1:1 대결방, 12 멀티 입장
+- **기준본은 서버 레포(LASER-OPS-server)의 이 파일이다.** 앱 레포의 `docs/contracts/`는 복사본
+- 모든 요청에 `Authorization: Bearer <access token>` 필요 (`auth.md`)
+- 이번 범위: 만들기, 코드 확인, 자리 잡기, 나가기. 내기·규칙 설정(DUEL-02), 준비·시작과 실시간 상태(WebSocket, DUEL-04)는 다음 작업
+
+## 방 모양 (RoomView)
+
+모든 성공 응답의 본문이다.
+
+```json
+{
+  "code": "4821",
+  "mode": "DUEL",
+  "state": "WAITING",
+  "maxPlayers": 2,
+  "players": [
+    { "nickname": "게스트10829494", "isHost": true, "isMe": true },
+    { "nickname": "게스트48291307", "isHost": false, "isMe": false }
+  ],
+  "joinUrl": "laserops://join/4821",
+  "expiresAt": "2026-12-21T13:30:00Z"
+}
+```
+
+| 필드 | 설명 |
+| --- | --- |
+| `code` | 4자리 숫자 문자열 (`0042`처럼 0으로 시작할 수 있다. 숫자로 바꾸지 말 것) |
+| `mode` | 지금은 `DUEL`만 |
+| `state` | 지금은 `WAITING`만. 시작·종료는 DUEL-04에서 추가 |
+| `players` | 방장이 맨 앞, 그다음 들어온 순서. 다른 사람의 사용자 id는 주지 않는다 |
+| `joinUrl` | QR과 카톡 공유에 넣는 링크. 지금은 앱 딥링크 `laserops://join/{code}`. 도메인이 생기면 https 링크로 바뀐다 (앱이 없으면 스토어로 보내기 위해) |
+| `expiresAt` | 이때까지 아무도 안 들어오면 방이 사라진다. 누가 들어올 때마다 30분으로 다시 늘어난다 |
+
+## POST /rooms
+
+```json
+{ "mode": "DUEL" }
+```
+
+| 응답 | 언제 |
+| --- | --- |
+| `201 Created` RoomView | 새 방. 만든 사람이 방장으로 들어가 있다 |
+| `400` `{ "code": "BAD_REQUEST" }` | `mode`가 없거나 `DUEL`이 아님 |
+| `503` `{ "code": "ROOM_CODE_EXHAUSTED" }` | 빈 코드를 못 찾음 (동시에 방이 아주 많을 때). 잠시 후 다시 |
+
+- 방장은 방을 하나만 가진다. 전에 만든 방이 남아 있으면 닫히고 새 코드가 나온다
+
+## GET /rooms/{code}
+
+코드를 입력했을 때 들어가기 전에 확인하는 용도.
+
+| 응답 | 언제 |
+| --- | --- |
+| `200 OK` RoomView | 있는 방. `players` 수와 `maxPlayers`로 꽉 찼는지 보여준다 |
+| `404` `{ "code": "ROOM_NOT_FOUND" }` | 없거나 끝난 방, 또는 4자리 숫자가 아닌 코드 |
+
+## POST /rooms/{code}/join
+
+자리 잡기. 본문 없음.
+
+| 응답 | 언제 |
+| --- | --- |
+| `200 OK` RoomView | 들어감. **이미 들어와 있으면 그대로 200** (재시도 안전) |
+| `404` `{ "code": "ROOM_NOT_FOUND" }` | 없거나 끝난 방 |
+| `409` `{ "code": "ROOM_FULL" }` | 자리가 없음. 마지막 자리에 동시에 들어와도 한 명만 들어간다 |
+| `409` `{ "code": "ROOM_NOT_WAITING" }` | 이미 시작한 방 (DUEL-04부터 생긴다) |
+
+## POST /rooms/{code}/leave
+
+본문 없음. 항상 `204 No Content` (없는 방, 들어와 있지 않던 사람이어도).
+
+- 손님이 나가면 자리가 빈다
+- **방장이 나가면 방이 닫힌다.** 남은 사람이 `GET`하면 404
+
+## 메모
+
+- 스펙 초안은 입장을 WebSocket `JOIN`으로 적었지만, 자리 잡기는 결과(꽉 참, 없음)를 바로 알려줘야 해서 REST로 뺐다. WebSocket은 DUEL-04에서 "이미 자리를 잡은 사람이 방 실시간 상태를 받는 연결"로 붙인다
+- 4자리 코드는 1만 개뿐이라 맞혀서 남의 방에 들어올 수 있다. 1:1은 방장이 상대를 보고 시작하므로 지금은 받아들이고, 코드 조회 횟수 제한은 나중에 붙인다
