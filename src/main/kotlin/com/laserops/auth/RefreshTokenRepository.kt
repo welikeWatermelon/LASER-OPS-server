@@ -68,6 +68,13 @@ class RefreshTokenRepository(private val jdbc: JdbcClient) {
             .update() == 1
 
     /** 같은 로그인에서 이어진 토큰을 전부 무효로 */
+    /** 이 사용자의 아직 살아 있는 토큰을 모두 무효로 (탈퇴) */
+    fun revokeAllForUser(userId: UUID, now: Instant): Int =
+        jdbc.sql("update refresh_tokens set revoked_at = :now where user_id = :u and revoked_at is null")
+            .param("u", userId)
+            .param("now", now.atOffset(ZoneOffset.UTC))
+            .update()
+
     fun revokeFamily(familyId: UUID, now: Instant): Int =
         jdbc.sql("update refresh_tokens set revoked_at = :now where family_id = :familyId and revoked_at is null")
             .param("familyId", familyId)

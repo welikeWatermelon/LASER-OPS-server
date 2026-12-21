@@ -35,7 +35,7 @@ import javax.crypto.spec.SecretKeySpec
  * 세션을 쓰지 않는 API 서버라 CSRF는 끈다. 규칙은 docs/contracts/auth.md
  */
 @Configuration
-@EnableConfigurationProperties(AuthProperties::class)
+@EnableConfigurationProperties(AuthProperties::class, SocialProperties::class)
 class SecurityConfig(
     private val properties: AuthProperties,
     private val jsonMapper: JsonMapper,
@@ -116,6 +116,8 @@ class SecurityConfig(
             "/config/game",
             "/auth/guest",
             "/auth/refresh",
+            "/auth/social",
+            "/auth/logout",
             // 결과 공유 페이지 (DUEL-06): 링크를 받은 사람이 로그인 없이 본다
             "/s/**",
         )

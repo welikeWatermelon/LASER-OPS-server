@@ -164,6 +164,9 @@ class RateLimitFilter(
             // 게스트를 마구 만들어 방 코드·닉네임을 고갈시키는 것 막기.
             // 통신사 공유 IP·행사장 와이파이처럼 여러 사람이 한 IP를 쓰는 경우를 생각해 넉넉히 둔다
             RateRule("guest-create", "POST", Regex("^/auth/guest$"), limit = 100, window = Duration.ofHours(1), perIp = true),
+            // 소셜 로그인: 계정이 새로 생길 수 있어서 IP마다
+            RateRule("social-signin", "POST", Regex("^/auth/social$"), limit = 30, window = Duration.ofMinutes(1), perIp = true),
+            RateRule("nickname-change", "PATCH", Regex("^/me$"), limit = 10, window = Duration.ofHours(1)),
             RateRule("token-refresh", "POST", Regex("^/auth/refresh$"), limit = 300, window = Duration.ofMinutes(1), perIp = true),
             // 방 만들기: 사용자마다, 그리고 IP마다 (계정을 바꿔 가며 만드는 것)
             RateRule("room-create", "POST", Regex("^/rooms$"), limit = 10, window = Duration.ofMinutes(1)),

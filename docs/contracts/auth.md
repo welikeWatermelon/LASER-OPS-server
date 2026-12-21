@@ -1,10 +1,9 @@
-# 계약: 게스트 시작과 토큰 (AUTH-01)
+# 계약: 계정 — 게스트, 토큰, 소셜 로그인, 닉네임, 탈퇴 (AUTH-01~04)
 
 앱을 처음 켜면 서버가 게스트 계정을 만들고 토큰을 준다. 앱은 토큰을 폰에 안전하게 보관했다가, 계정이 필요한 API를 부를 때 쓴다.
 
 - 관련: `docs/spec.md` AUTH-01(게스트 시작), 데이터 모델 `users`, 화면 설계 "1. 로그인"
 - **기준본은 서버 레포(LASER-OPS-server)의 이 파일이다.** 앱 레포의 `docs/contracts/`는 복사본
-- 소셜 로그인(AUTH-02·03), 게스트→소셜 계정 연결(AUTH-04), 로그아웃·탈퇴는 이후 작업에서 이 문서에 추가한다
 
 ## 토큰 두 개
 
@@ -69,9 +68,81 @@
 - access token이 만료돼 401이 오면, 앱은 `POST /auth/refresh`로 새 토큰을 받은 뒤 한 번만 다시 부른다
 - 계급·해금 정보는 해당 기능을 만들 때 추가한다
 
+### POST /auth/social (AUTH-02·03)
+
+로그인 없이 부른다. 앱이 애플·구글·카카오 SDK로 받은 **OIDC `id_token`**을 보낸다.
+
+```json
+{ "provider": "APPLE", "idToken": "eyJ...", "nonce": "앱이 SDK에 넘긴 nonce 원문 (선택)" }
+```
+
+| 응답 | 언제 |
+| --- | --- |
+| `201 Created` `{ user, tokens, "created": true }` | 처음 보는 소셜 계정. 새 정식 계정(`isGuest: false`, 닉네임 `요원` + 숫자 8자리)을 만든다 |
+| `200 OK` `{ user, tokens, "created": false }` | 이미 연결된 소셜 계정. 그 계정으로 로그인 |
+| `400` `UNKNOWN_PROVIDER` / `BAD_REQUEST` | `provider`가 `APPLE`·`GOOGLE`·`KAKAO`가 아님, 필드 누락 |
+| `401` `INVALID_ID_TOKEN` | 서명·발급자·대상(aud)·만료·nonce 중 하나라도 틀림 |
+| `503` `PROVIDER_NOT_CONFIGURED` | 서버에 그 제공자 키가 아직 없음 |
+
+- 서버는 제공자 공개키(JWKS)로 서명을 확인하고, `iss`가 제공자, `aud`가 우리 앱 ID인지, 만료(시계 오차 1분)를 본다. 사용자는 `sub`로 구분한다. **이메일 등 다른 정보는 저장하지 않는다**
+- `nonce`를 보내면 토큰의 `nonce`가 그 원문이나 원문의 SHA-256(hex)과 같아야 한다 (애플은 해시를 SDK에 넘기는 방식이 흔하다). 재전송 공격을 막으려면 앱은 매번 새 nonce를 만들어 보낸다
+- 카카오는 카카오 로그인 설정에서 **OpenID Connect**를 켜야 `id_token`이 나온다
+- 게스트로 쓰던 기기에서 이 API를 부르면 **다른 계정으로 바뀐다** (게스트 기록은 따라오지 않는다). 게스트 기록을 지키려면 아래 계정 연결을 쓴다
+- 서버 설정: 환경변수 `APPLE_CLIENT_IDS`(앱 번들 ID), `GOOGLE_CLIENT_IDS`(iOS·Android OAuth 클라이언트 ID), `KAKAO_CLIENT_IDS`(네이티브 앱 키). 여러 개는 쉼표로. 비어 있으면 그 로그인은 꺼진다
+
+### POST /auth/link (AUTH-04)
+
+`Authorization` 필요. 본문은 `/auth/social`과 같다. **지금 계정(보통 게스트)에 소셜 계정을 연결한다.** 같은 계정이라 게스트 기록(랭킹·스토리·전적)이 그대로 남는다.
+
+| 응답 | 언제 |
+| --- | --- |
+| `200 OK` `{ "user": {..., "isGuest": false}, "providers": ["APPLE"] }` | 연결됨 (이미 이 계정에 연결된 같은 소셜이어도 200) |
+| `409` `IDENTITY_IN_USE` | 그 소셜 계정이 이미 **다른** LASER OPS 계정에 연결돼 있다. 두 계정 기록을 합치지는 않는다 |
+| `409` `PROVIDER_ALREADY_LINKED` | 이 계정에 같은 제공자의 다른 계정이 이미 연결돼 있다 |
+| `401` / `400` / `503` | `/auth/social`과 같음 |
+
+- 연결하면 `isGuest`가 `false`가 된다. 토큰은 그대로 쓴다
+- `IDENTITY_IN_USE`면 앱은 "그 계정으로 로그인할까요? 지금 게스트 기록은 이 기기에서 볼 수 없게 돼요"처럼 묻고, 원하면 `/auth/social`로 바꾼다
+
+### PATCH /me
+
+`Authorization` 필요. 닉네임 바꾸기.
+
+```json
+{ "nickname": "레이저_King" }
+```
+
+| 응답 | 언제 |
+| --- | --- |
+| `200 OK` `{ id, nickname, isGuest, createdAt }` | 바뀜 |
+| `400` `BAD_NICKNAME` | 규칙 밖 |
+| `409` `NICKNAME_TAKEN` | 다른 사람이 쓰고 있음. **대소문자만 다른 것도 같은 닉네임** |
+
+- 규칙: 앞뒤 공백을 떼고 NFC로 맞춘 뒤 **한글 완성형·영문·숫자·`_` 2~12자**
+- 쓸 수 없는 모양: `게스트…`, `요원` + 숫자만, `탈퇴…`, `운영자…`, `admin…`(대소문자 무관)
+- 1시간에 10번까지 (`rate-limit.md`)
+
+### POST /auth/logout
+
+로그인 없이 부른다. 본문 `{ "refreshToken": "..." }`. 항상 `204 No Content` (모르는 토큰이어도).
+
+- 그 refresh token이 속한 로그인(회전으로 이어진 토큰 묶음)을 끝낸다. 다른 기기의 로그인은 그대로
+- 앱은 보관한 토큰을 지운다. 게스트였다면 그 계정에는 다시 들어올 수 없으니, 로그아웃 버튼은 소셜이 연결된 계정에서만 보여준다
+
+### DELETE /me (회원 탈퇴)
+
+`Authorization` 필요. `204 No Content`. 이미 탈퇴했으면 `401`.
+
+- 계정에 탈퇴 표시를 하고, **닉네임을 알아볼 수 없는 값으로 바꿔 놓아준다** (다른 사람이 쓸 수 있다)
+- 소셜 연결을 지운다. 같은 소셜로 다시 로그인하면 **새 계정**이다
+- 모든 refresh token을 무효로 한다. 이미 받은 access token도 다음 요청부터 401이다
+- 싱글 기록(랭킹·스토리)을 지운다. 1:1 경기 기록은 상대의 전적이라 남기고, 닉네임은 "탈퇴한 사용자"로 보인다
+- 방에 들어가 있었으면 나온다 (경기 중이면 진 걸로)
+- 나중에 할 것: 애플 로그인 계정은 탈퇴 때 애플 토큰 취소(REST `revoke`)가 필요하다. 애플 개발자 키가 생기면 붙인다
+
 ## 공통
 
-- 로그인 없이 부를 수 있는 API: `GET /health`, `GET /actuator/health`(운영 점검용), `GET /config/game`, `POST /auth/guest`, `POST /auth/refresh`
+- 로그인 없이 부를 수 있는 API: `GET /health`, `GET /actuator/health`(운영 점검용), `GET /config/game`, `POST /auth/guest`, `POST /auth/refresh`, `POST /auth/social`, `POST /auth/logout`, `GET /s/{code}`(공유 페이지)
 - 공개 API는 `Authorization` 헤더를 아예 보지 않는다. 만료된 access token을 붙여 보내도 정상 처리된다
 - `/actuator`의 다른 경로는 로그인해도 막혀 있다
 - 나머지는 모두 access token이 필요하다. 토큰 없이 부르면 없는 경로여도 404 대신 401이 온다 (경로가 있는지 알려주지 않기 위해)

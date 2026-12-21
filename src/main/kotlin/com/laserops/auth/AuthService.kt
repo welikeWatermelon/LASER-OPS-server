@@ -1,6 +1,7 @@
 package com.laserops.auth
 
 import org.slf4j.LoggerFactory
+import org.springframework.context.ApplicationEventPublisher
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.security.SecureRandom
@@ -18,6 +19,20 @@ data class AuthTokens(
 
 data class AuthResult(val user: UserAccount, val tokens: AuthTokens)
 
+/** 탈퇴했다. 다른 모듈은 이 사람의 데이터를 지운다 (같은 트랜잭션 안에서 불린다) */
+data class UserDeletedEvent(val userId: UUID)
+
+sealed interface LinkOutcome {
+    data class Linked(val user: UserAccount) : LinkOutcome
+    /** 그 소셜 계정은 이미 다른 LASER OPS 계정에 연결돼 있다 */
+    data object IdentityInUse : LinkOutcome
+    /** 이 계정에는 같은 제공자의 다른 계정이 이미 연결돼 있다 */
+    data object ProviderAlreadyLinked : LinkOutcome
+    data object UserNotFound : LinkOutcome
+}
+
+enum class NicknameOutcome { CHANGED, TAKEN, USER_NOT_FOUND }
+
 /** 다른 모듈이 계정을 조회할 때 쓰는 입구 */
 interface UserQueryService {
     fun findActiveUser(id: UUID): UserAccount?
@@ -29,7 +44,9 @@ interface UserQueryService {
 @Service
 class AuthService(
     private val users: UserRepository,
+    private val identities: IdentityRepository,
     private val refreshTokens: RefreshTokenRepository,
+    private val events: ApplicationEventPublisher,
     private val tokenIssuer: TokenIssuer,
     private val properties: AuthProperties,
     private val clock: Clock,
@@ -74,6 +91,76 @@ class AuthService(
         val user = users.findActive(stored.userId) ?: return null
         if (!refreshTokens.revoke(stored.id, now)) return null
         return AuthResult(user, issueTokens(user.id, stored.familyId, now))
+    }
+
+    /**
+     * 소셜 로그인. 연결된 계정이 있으면 그 계정, 없으면 새 정식 계정을 만든다.
+     * @return 계정과 토큰, 그리고 새로 만들었는지
+     */
+    @Transactional
+    fun signInWithSocial(identity: VerifiedIdentity): Pair<AuthResult, Boolean> {
+        val now = clock.instant()
+        identities.lock(identity)
+        identities.findUserId(identity)?.let { userId ->
+            val user = users.findActive(userId) ?: error("연결된 계정이 없습니다: $userId")
+            return AuthResult(user, issueTokens(user.id, UUID.randomUUID(), now)) to false
+        }
+        val user = createMemberWithUniqueNickname(now)
+        check(identities.insertIfAbsent(user.id, identity, now)) { "소셜 계정을 연결하지 못했습니다" }
+        return AuthResult(user, issueTokens(user.id, UUID.randomUUID(), now)) to true
+    }
+
+    /** 지금 계정(보통 게스트)에 소셜 계정을 연결한다. 게스트 기록은 같은 계정이라 그대로 남는다 */
+    @Transactional
+    fun link(userId: UUID, identity: VerifiedIdentity): LinkOutcome {
+        identities.lock(identity)
+        val user = users.findActive(userId) ?: return LinkOutcome.UserNotFound
+        when (identities.findUserId(identity)) {
+            userId -> return LinkOutcome.Linked(user)
+            null -> Unit
+            else -> return LinkOutcome.IdentityInUse
+        }
+        if (identity.provider in identities.providersOf(userId)) return LinkOutcome.ProviderAlreadyLinked
+        if (!identities.insertIfAbsent(userId, identity, clock.instant())) return LinkOutcome.IdentityInUse
+        users.markMember(userId)
+        return LinkOutcome.Linked(user.copy(isGuest = false))
+    }
+
+    fun linkedProviders(userId: UUID): List<SocialProvider> = identities.providersOf(userId)
+
+    fun changeNickname(userId: UUID, nickname: String): NicknameOutcome {
+        if (users.findActive(userId) == null) return NicknameOutcome.USER_NOT_FOUND
+        return if (users.changeNickname(userId, nickname)) NicknameOutcome.CHANGED else NicknameOutcome.TAKEN
+    }
+
+    /** 이 refresh token이 속한 로그인을 끝낸다. 모르는 토큰이어도 조용히 끝 */
+    @Transactional
+    fun logout(refreshToken: String) {
+        val stored = refreshTokens.findByHashForUpdate(tokenIssuer.hash(refreshToken)) ?: return
+        refreshTokens.revokeFamily(stored.familyId, clock.instant())
+    }
+
+    /**
+     * 탈퇴 (spec.md: deleted_at 표시 후 개인정보 파기, 랭킹에서 제외).
+     * 닉네임을 지우고, 소셜 연결과 토큰을 없애고, 다른 모듈이 기록을 지우게 알린다.
+     * 이미 탈퇴했으면 false
+     */
+    @Transactional
+    fun deleteAccount(userId: UUID): Boolean {
+        val now = clock.instant()
+        if (!users.softDelete(userId, now)) return false
+        identities.deleteAll(userId)
+        refreshTokens.revokeAllForUser(userId, now)
+        events.publishEvent(UserDeletedEvent(userId))
+        log.info("탈퇴: user={}", userId)
+        return true
+    }
+
+    private fun createMemberWithUniqueNickname(now: Instant): UserAccount {
+        repeat(NICKNAME_ATTEMPTS) {
+            users.insertMemberIfNicknameFree(UUID.randomUUID(), "요원%08d".format(random.nextInt(100_000_000)), now)?.let { return it }
+        }
+        error("닉네임을 ${NICKNAME_ATTEMPTS}번 연속으로 겹쳐 만들지 못했습니다")
     }
 
     private fun issueTokens(userId: UUID, familyId: UUID, now: Instant): AuthTokens {
