@@ -38,6 +38,22 @@ class GameConfigRepository(
             .stream()
             .use { rows -> rows.filter { it != null }.findFirst().orElse(null) }
 
+    /** 배포된(published_at <= now) 특정 버전. 값 규칙을 어겼으면 null */
+    fun findPublishedVersion(version: Int, now: Instant): GameConfig? =
+        jdbc.sql(
+            """
+            select version, weapons::text as weapons, enemies::text as enemies,
+                   stages::text as stages, published_at
+            from game_configs
+            where version = :version and published_at is not null and published_at <= :now
+            """.trimIndent(),
+        )
+            .param("version", version)
+            .param("now", now.atOffset(ZoneOffset.UTC))
+            .query { rs, _ -> toValidGameConfig(rs) }
+            .list()
+            .firstOrNull()
+
     private fun toValidGameConfig(rs: ResultSet): GameConfig? {
         val version = rs.getInt("version")
         val config = runCatching {

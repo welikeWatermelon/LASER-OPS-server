@@ -1,6 +1,10 @@
 spring:
   application:
     name: laser-ops-server
+  jackson:
+    deserialization:
+      # 3.7 같은 소수를 정수 필드에 넣으면 조용히 3으로 자르지 말고 400
+      accept-float-as-int: false
   jpa:
     open-in-view: false
     hibernate:
