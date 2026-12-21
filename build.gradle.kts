@@ -34,6 +34,9 @@ dependencies {
     runtimeOnly("org.postgresql:postgresql")
 
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+    // DB 통합 테스트용 임베디드 PostgreSQL (Docker 없이 Windows·Linux에서 돈다). infra와 같은 16 버전
+    testImplementation("io.zonky.test:embedded-postgres:2.2.3")
+    testImplementation(enforcedPlatform("io.zonky.test.postgres:embedded-postgres-binaries-bom:16.16.0"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

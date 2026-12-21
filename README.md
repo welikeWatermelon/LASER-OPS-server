@@ -55,14 +55,14 @@ PowerShell을 쓸 때는 `C:\projects\LASER\LASER-OPS-server\infra` 폴더에서
 
 먼저 위의 "로컬 DB·Redis 띄우기"로 postgres, redis가 healthy인지 확인해요. DB가 꺼져 있으면 서버가 시작되지 않아요.
 
-**UCRT64 터미널**, `/c/projects/LASER-OPS-server` 폴더(레포 루트)에서:
+**UCRT64 터미널**, `/c/projects/LASER/LASER-OPS-server` 폴더(레포 루트)에서:
 
 ```bash
-./gradlew test      # 테스트 (DB·Redis 없이도 돌아요)
+./gradlew test      # 테스트 (Docker 없이 돌아요. DB 테스트는 임베디드 PostgreSQL을 자동으로 받아서 써요)
 ./gradlew bootRun   # 서버 실행, 끄기는 Ctrl+C
 ```
 
-PowerShell에서는 `C:\projects\LASER-OPS-server` 폴더에서 `.\gradlew.bat test`, `.\gradlew.bat bootRun`을 치면 돼요.
+PowerShell에서는 `C:\projects\LASER\LASER-OPS-server` 폴더에서 `.\gradlew.bat test`, `.\gradlew.bat bootRun`을 치면 돼요.
 
 서버를 켜둔 채로 **새 UCRT64 터미널**(폴더는 아무 데나)에서 확인해요:
 
@@ -72,6 +72,15 @@ curl http://localhost:8080/health
 ```
 
 실행 중에 DB나 Redis가 죽어도 200으로 응답하고, 죽은 쪽과 `status`만 `DOWN`이 돼요.
+
+게임 설정(무기·적 스탯)도 같은 터미널에서 확인할 수 있어요:
+
+```bash
+curl -i http://localhost:8080/config/game                          # 200 + ETag: "1"
+curl -i -H 'If-None-Match: "1"' http://localhost:8080/config/game  # 304 (바뀐 게 없음)
+```
+
+모양은 `docs/contracts/game-config.md`에 있어요.
 
 `bootRun`은 `local` 프로필로 실행되고 접속 정보는 `infra/.env.example` 기본값이에요. 서버가 `infra/.env`를 직접 읽지는 않으니, 값을 바꿨다면 같은 이름의 환경변수로 넘겨요 (UCRT64, 레포 루트):
 
