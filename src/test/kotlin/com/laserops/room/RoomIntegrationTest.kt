@@ -133,7 +133,7 @@ class RoomIntegrationTest(
         assertThat(body!!["code"].asString()).isEqualTo("ROOM_NOT_FOUND")
         assertThat(call("POST", "/rooms/12345/join", token).first).isEqualTo(404)
         // 비어 있는 코드 하나를 찾아 확인
-        val free = (0..9999).map { "%04d".format(it) }.first { redis.hasKey("room:$it") != true }
+        val free = generateSequence { "%04d".format((0..9999).random()) }.first { redis.hasKey("room:$it") != true }
         assertThat(call("GET", "/rooms/$free", token).first).isEqualTo(404)
         assertThat(call("POST", "/rooms/$free/join", token).first).isEqualTo(404)
     }
@@ -153,6 +153,87 @@ class RoomIntegrationTest(
         assertThat(redis.hasKey("user:${host.id}:room")).isFalse()
         // 없는 방에서 또 나가도 조용히 204
         assertThat(call("POST", "/rooms/$code/leave", host.token).first).isEqualTo(204)
+    }
+
+    @Test
+    fun `한 사람은 방 하나에만 들어갈 수 있다`() {
+        val roomA = createDuel(guest())["code"].asString()
+        val roomB = createDuel(guest())["code"].asString()
+        val wanderer = guest()
+        assertThat(call("POST", "/rooms/$roomA/join", wanderer.token).first).isEqualTo(200)
+
+        val (status, body) = call("POST", "/rooms/$roomB/join", wanderer.token)
+        assertThat(status).isEqualTo(409)
+        assertThat(body!!["code"].asString()).isEqualTo("ALREADY_IN_OTHER_ROOM")
+
+        // A에서 나오면 B에 들어갈 수 있다
+        call("POST", "/rooms/$roomA/leave", wanderer.token)
+        assertThat(call("POST", "/rooms/$roomB/join", wanderer.token).first).isEqualTo(200)
+    }
+
+    @Test
+    fun `손님이 방을 만들면 있던 방에서 나온다`() {
+        val host = guest()
+        val code = createDuel(host)["code"].asString()
+        val friend = guest()
+        call("POST", "/rooms/$code/join", friend.token)
+
+        createDuel(friend)
+        assertThat(roomService.findRoom(code)!!.players.map { it.userId }).containsExactly(host.id)
+    }
+
+    @Test
+    fun `방장이 나가서 닫힌 방에 있던 손님은 바로 다른 방에 들어갈 수 있다`() {
+        val host = guest()
+        val code = createDuel(host)["code"].asString()
+        val friend = guest()
+        call("POST", "/rooms/$code/join", friend.token)
+        call("POST", "/rooms/$code/leave", host.token)
+        assertThat(redis.hasKey("user:${friend.id}:room")).isFalse()
+
+        val other = createDuel(guest())["code"].asString()
+        assertThat(call("POST", "/rooms/$other/join", friend.token).first).isEqualTo(200)
+    }
+
+    @Test
+    fun `들어오면 만료가 다시 30분으로 늘고, 만료된 방은 404`() {
+        val host = guest()
+        val code = createDuel(host)["code"].asString()
+        redis.expire("room:$code", java.time.Duration.ofSeconds(60))
+        redis.expire("room:$code:players", java.time.Duration.ofSeconds(60))
+
+        val friend = guest()
+        call("POST", "/rooms/$code/join", friend.token)
+        assertThat(redis.getExpire("room:$code")).isGreaterThan(1700L)
+        assertThat(redis.getExpire("user:${host.id}:room")).isGreaterThan(1700L)
+        assertThat(redis.getExpire("user:${friend.id}:room")).isGreaterThan(1700L)
+
+        redis.delete(listOf("room:$code", "room:$code:players")) // 만료와 같은 상태
+        assertThat(call("GET", "/rooms/$code", friend.token).first).isEqualTo(404)
+        assertThat(call("POST", "/rooms/$code/join", guest().token).first).isEqualTo(404)
+    }
+
+    @Test
+    fun `같은 사람이 방 만들기를 동시에 여러 번 눌러도 방은 하나만 남고 500이 없다`() {
+        repeat(20) {
+            val host = guest()
+            val start = CountDownLatch(1)
+            val pool = Executors.newFixedThreadPool(4)
+            val calls = List(4) {
+                pool.submit<Room> {
+                    start.await()
+                    roomService.create(RoomMode.DUEL, host.id, host.nickname)
+                }
+            }
+            start.countDown()
+            calls.forEach { it.get(10, TimeUnit.SECONDS) } // 예외가 나면 여기서 실패
+            pool.shutdown()
+
+            val live = redis.keys("room:????").count { key ->
+                redis.opsForHash<String, String>().get(key, "host") == host.id.toString()
+            }
+            assertThat(live).isEqualTo(1)
+        }
     }
 
     @Test

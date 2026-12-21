@@ -10,6 +10,7 @@ sealed class RoomResult {
     data object NotFound : RoomResult()
     data object Full : RoomResult()
     data object NotWaiting : RoomResult()
+    data object InOtherRoom : RoomResult()
 }
 
 class RoomCodeExhaustedException : RuntimeException("빈 방 코드를 찾지 못했습니다")
@@ -30,17 +31,18 @@ class RoomService(
     private val ttlSeconds get() = properties.waitingTtl.seconds
 
     /**
-     * 새 방. 방장은 방을 하나만 가진다: 전에 만든 방이 남아 있으면 닫고 새로 만든다.
+     * 새 방. 사람은 방 하나에만 있을 수 있다: 다른 방에 있었으면 거기서 나오고(방장이었으면 그 방은 닫힌다) 새로 만든다.
      * 코드는 4자리 숫자를 무작위로 골라, 쓰고 있지 않은 것이 나올 때까지 몇 번 다시 뽑는다.
      */
     fun create(mode: RoomMode, hostId: UUID, hostNickname: String): Room {
-        rooms.hostedRoomCode(hostId)?.let { rooms.leave(it, hostId) }
-
         val host = RoomPlayer(hostId, hostNickname, clock.millis())
         repeat(MAX_CODE_ATTEMPTS) {
             val code = "%04d".format(random.nextInt(10_000))
             if (rooms.createIfAbsent(code, mode, host, ttlSeconds)) {
-                return rooms.find(code, clock.instant()) ?: error("방금 만든 방을 찾지 못했습니다: $code")
+                // 같은 사람이 동시에 또 만들었으면 방금 만든 방은 이미 닫혔다. 그때는 남아 있는(나중에 만든) 방을 준다
+                return rooms.find(code, clock.instant())
+                    ?: rooms.currentRoomCode(hostId)?.let { rooms.find(it, clock.instant()) }
+                    ?: throw RoomCodeExhaustedException()
             }
         }
         throw RoomCodeExhaustedException()
@@ -57,6 +59,7 @@ class RoomService(
             JoinOutcome.NOT_FOUND -> RoomResult.NotFound
             JoinOutcome.FULL -> RoomResult.Full
             JoinOutcome.NOT_WAITING -> RoomResult.NotWaiting
+            JoinOutcome.IN_OTHER_ROOM -> RoomResult.InOtherRoom
         }
     }
 

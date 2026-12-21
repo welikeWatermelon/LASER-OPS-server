@@ -24,4 +24,4 @@ data class Room(
 )
 
 /** 입장 결과 */
-enum class JoinOutcome { JOINED, ALREADY_IN, NOT_FOUND, FULL, NOT_WAITING }
+enum class JoinOutcome { JOINED, ALREADY_IN, NOT_FOUND, FULL, NOT_WAITING, IN_OTHER_ROOM }

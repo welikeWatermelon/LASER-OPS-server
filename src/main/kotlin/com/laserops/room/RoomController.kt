@@ -5,7 +5,6 @@ import com.laserops.auth.UserQueryService
 import com.laserops.common.ErrorResponse
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -35,7 +34,6 @@ data class RoomView(
 )
 
 @RestController
-@EnableConfigurationProperties(RoomProperties::class)
 class RoomController(
     private val roomService: RoomService,
     private val users: UserQueryService,
@@ -66,6 +64,7 @@ class RoomController(
             RoomResult.NotFound -> notFound()
             RoomResult.Full -> error(HttpStatus.CONFLICT, "ROOM_FULL", "방이 꽉 찼습니다")
             RoomResult.NotWaiting -> error(HttpStatus.CONFLICT, "ROOM_NOT_WAITING", "이미 시작한 방입니다")
+            RoomResult.InOtherRoom -> error(HttpStatus.CONFLICT, "ALREADY_IN_OTHER_ROOM", "다른 방에서 먼저 나와 주세요")
         }
     }
 

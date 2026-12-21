@@ -12,9 +12,13 @@ import java.util.concurrent.TimeUnit
  * 방 상태는 Redis에 둔다 (docs/spec.md 데이터 모델 Redis).
  * - room:{code}          해시: mode, host, maxPlayers, state, createdAt
  * - room:{code}:players  해시: userId → {"nickname","joinedAtMs"}
- * - user:{userId}:room   문자열: 그 사용자가 방장인 방 코드 (방 하나만 갖게)
+ * - user:{userId}:room   문자열: 그 사용자가 지금 들어가 있는 방 코드 (방장이든 손님이든 한 방만)
  *
- * 만들기·입장·나가기는 Lua 스크립트로 한 번에 처리한다. 두 사람이 동시에 마지막 자리에 들어와도 한 명만 들어간다.
+ * 만들기·입장·나가기는 Lua 스크립트로 한 번에 처리한다. 두 사람이 동시에 마지막 자리에 들어와도 한 명만 들어가고,
+ * 같은 사람이 방 만들기를 연달아 눌러도 방이 하나만 남는다.
+ *
+ * 스크립트가 KEYS로 넘기지 않은 키(다른 사람의 user 키, 전에 있던 방)도 건드리므로 **Redis 한 대(단일 노드) 전용**이다.
+ * Redis Cluster로 옮길 때는 키 설계를 다시 한다.
  */
 @Repository
 class RoomRepository(
@@ -23,7 +27,10 @@ class RoomRepository(
 ) {
     private data class PlayerValue(val nickname: String, val joinedAtMs: Long)
 
-    /** 코드가 비어 있으면 방을 만들고 true. 이미 쓰는 코드면 false */
+    /**
+     * 코드가 비어 있으면 방을 만들고 true. 이미 쓰는 코드면 false.
+     * 방장이 다른 방에 들어가 있었으면 먼저 그 방에서 나온다 (자기가 방장이던 방이면 닫는다).
+     */
     fun createIfAbsent(code: String, mode: RoomMode, host: RoomPlayer, ttlSeconds: Long): Boolean =
         redis.execute(
             CREATE,
@@ -41,10 +48,11 @@ class RoomRepository(
         JoinOutcome.valueOf(
             redis.execute(
                 JOIN,
-                listOf(roomKey(code), playersKey(code)),
+                listOf(roomKey(code), playersKey(code), userRoomKey(player.userId)),
                 player.userId.toString(),
                 playerJson(player),
                 ttlSeconds.toString(),
+                code,
             ),
         )
 
@@ -53,8 +61,8 @@ class RoomRepository(
         redis.execute(LEAVE, listOf(roomKey(code), playersKey(code), userRoomKey(userId)), userId.toString(), code)
     }
 
-    /** 사용자가 방장인 방 코드 */
-    fun hostedRoomCode(userId: UUID): String? = redis.opsForValue().get(userRoomKey(userId))
+    /** 사용자가 지금 들어가 있는 방 코드 (방이 이미 사라졌을 수도 있다) */
+    fun currentRoomCode(userId: UUID): String? = redis.opsForValue().get(userRoomKey(userId))
 
     fun find(code: String, now: Instant): Room? {
         val room = redis.opsForHash<String, String>().entries(roomKey(code))
@@ -85,9 +93,34 @@ class RoomRepository(
         fun playersKey(code: String) = "room:$code:players"
         fun userRoomKey(userId: UUID) = "user:$userId:room"
 
+        /**
+         * 방 코드 [code]에서 사용자 [userId]를 뺀다. 방장이면 방을 닫고 남은 사람의 user 키도 지운다.
+         * 사용자 자신의 user 키가 이 방을 가리키면 지운다.
+         */
+        const val LEAVE_FN = """
+            local function leave_room(code, userId)
+                local roomKey = 'room:' .. code
+                local playersKey = roomKey .. ':players'
+                local userKey = 'user:' .. userId .. ':room'
+                if redis.call('GET', userKey) == code then redis.call('DEL', userKey) end
+                if redis.call('EXISTS', roomKey) == 0 then return 0 end
+                if redis.call('HGET', roomKey, 'host') == userId then
+                    for _, other in ipairs(redis.call('HKEYS', playersKey)) do
+                        local otherKey = 'user:' .. other .. ':room'
+                        if redis.call('GET', otherKey) == code then redis.call('DEL', otherKey) end
+                    end
+                    redis.call('DEL', roomKey, playersKey)
+                    return 2
+                end
+                return redis.call('HDEL', playersKey, userId)
+            end
+        """
+
         val CREATE: RedisScript<Long> = RedisScript.of(
-            """
+            LEAVE_FN + """
             if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+            local previous = redis.call('GET', KEYS[3])
+            if previous then leave_room(previous, ARGV[2]) end
             redis.call('HSET', KEYS[1], 'mode', ARGV[1], 'host', ARGV[2], 'maxPlayers', ARGV[3], 'state', 'WAITING', 'createdAt', ARGV[4])
             redis.call('EXPIRE', KEYS[1], ARGV[5])
             redis.call('DEL', KEYS[2])
@@ -103,27 +136,26 @@ class RoomRepository(
             """
             if redis.call('EXISTS', KEYS[1]) == 0 then return 'NOT_FOUND' end
             if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then return 'ALREADY_IN' end
+            local current = redis.call('GET', KEYS[3])
+            if current and current ~= ARGV[4] and redis.call('EXISTS', 'room:' .. current) == 1 then
+                return 'IN_OTHER_ROOM'
+            end
             if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 'NOT_WAITING' end
             if redis.call('HLEN', KEYS[2]) >= tonumber(redis.call('HGET', KEYS[1], 'maxPlayers')) then return 'FULL' end
             redis.call('HSET', KEYS[2], ARGV[1], ARGV[2])
             redis.call('EXPIRE', KEYS[1], ARGV[3])
             redis.call('EXPIRE', KEYS[2], ARGV[3])
-            local host = redis.call('HGET', KEYS[1], 'host')
-            redis.call('EXPIRE', 'user:' .. host .. ':room', ARGV[3])
+            for _, member in ipairs(redis.call('HKEYS', KEYS[2])) do
+                redis.call('SET', 'user:' .. member .. ':room', ARGV[4], 'EX', ARGV[3])
+            end
             return 'JOINED'
             """.trimIndent(),
             String::class.java,
         )
 
         val LEAVE: RedisScript<Long> = RedisScript.of(
-            """
-            if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
-            if redis.call('HGET', KEYS[1], 'host') == ARGV[1] then
-                redis.call('DEL', KEYS[1], KEYS[2])
-                if redis.call('GET', KEYS[3]) == ARGV[2] then redis.call('DEL', KEYS[3]) end
-                return 2
-            end
-            return redis.call('HDEL', KEYS[2], ARGV[1])
+            LEAVE_FN + """
+            return leave_room(ARGV[2], ARGV[1])
             """.trimIndent(),
             Long::class.java,
         )

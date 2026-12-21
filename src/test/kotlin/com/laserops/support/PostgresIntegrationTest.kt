@@ -25,6 +25,7 @@ abstract class PostgresIntegrationTest {
             registry.add("laserops.auth.jwt-secret") { TEST_JWT_SECRET }
             registry.add("spring.data.redis.host") { "localhost" }
             registry.add("spring.data.redis.port") { TestRedis.port }
+            registry.add("spring.data.redis.database") { TestRedis.database }
         }
     }
 }
