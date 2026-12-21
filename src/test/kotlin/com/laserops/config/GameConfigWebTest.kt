@@ -1,6 +1,9 @@
 package com.laserops.config
 
+import com.laserops.auth.SecurityConfig
+import com.laserops.common.ClockConfig
 import org.junit.jupiter.api.Test
+import org.springframework.context.annotation.Import
 import org.mockito.BDDMockito.given
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest
@@ -12,7 +15,8 @@ import tools.jackson.databind.node.JsonNodeFactory
 import java.time.Instant
 
 /** DB 없이 도는 웹 계층 테스트. 응답 모양은 docs/contracts/game-config.md */
-@WebMvcTest(GameConfigController::class)
+@WebMvcTest(GameConfigController::class, properties = ["laserops.auth.jwt-secret=test-only-secret-for-web-layer-32b!!"])
+@Import(SecurityConfig::class, ClockConfig::class)
 class GameConfigWebTest(@Autowired private val mockMvc: MockMvc) {
 
     @MockitoBean

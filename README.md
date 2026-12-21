@@ -82,11 +82,22 @@ curl -i -H 'If-None-Match: "1"' http://localhost:8080/config/game  # 304 (바뀐
 
 모양은 `docs/contracts/game-config.md`에 있어요.
 
+게스트 시작과 내 정보 확인 (같은 터미널):
+
+```bash
+curl -s -X POST http://localhost:8080/auth/guest              # 게스트 계정 + 토큰
+curl -s http://localhost:8080/me -H "Authorization: Bearer <위 응답의 accessToken>"
+```
+
+로그인 없이 부를 수 있는 건 `/health`, `/config/game`, `/auth/guest`, `/auth/refresh`뿐이고, 나머지는 토큰이 필요해요 (`docs/contracts/auth.md`).
+
 `bootRun`은 `local` 프로필로 실행되고 접속 정보는 `infra/.env.example` 기본값이에요. 서버가 `infra/.env`를 직접 읽지는 않으니, 값을 바꿨다면 같은 이름의 환경변수로 넘겨요 (UCRT64, 레포 루트):
 
 ```bash
 POSTGRES_PASSWORD=바꾼비밀번호 ./gradlew bootRun
 ```
+
+토큰 서명 키(`JWT_SECRET`)는 `local` 프로필에 개발용 값이 들어 있어서 로컬에서는 따로 안 넣어도 돼요. **운영 서버에서는 32자 이상 임의 값을 환경변수 `JWT_SECRET`으로 꼭 넣어야 하고**, 없으면 서버가 시작되지 않아요.
 
 ---
 

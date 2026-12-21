@@ -1,8 +1,7 @@
 package com.laserops.config
 
-import io.zonky.test.db.postgres.embedded.EmbeddedPostgres
+import com.laserops.support.PostgresIntegrationTest
 import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -12,8 +11,6 @@ import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.jdbc.core.simple.JdbcClient
-import org.springframework.test.context.DynamicPropertyRegistry
-import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.transaction.annotation.Transactional
@@ -23,7 +20,7 @@ import java.time.ZoneOffset
 
 /**
  * Flyway 마이그레이션 → 저장소 → API까지 실제 PostgreSQL로 확인한다.
- * Docker 없이 도는 임베디드 PostgreSQL을 쓴다. 각 테스트는 끝나면 롤백된다.
+ * 각 테스트는 끝나면 롤백된다.
  * 시각은 고정 Clock(2027-01-01)이라 실행 시각과 상관없이 같은 결과가 나온다.
  */
 @SpringBootTest
@@ -34,7 +31,7 @@ class GameConfigIntegrationTest(
     @Autowired private val mockMvc: MockMvc,
     @Autowired private val repository: GameConfigRepository,
     @Autowired private val jdbc: JdbcClient,
-) {
+) : PostgresIntegrationTest() {
 
     @TestConfiguration
     class FixedClockConfig {
@@ -49,19 +46,6 @@ class GameConfigIntegrationTest(
             "[{\"code\":\"BASIC\",\"name\":\"기본\",\"damage\":100,\"rpm\":300,\"magazineSize\":30,\"reloadMs\":1500}]"
         private const val VALID_ENEMIES = "[{\"code\":\"DUMMY\",\"name\":\"적\",\"hp\":100,\"radiusM\":0.3}]"
 
-        private val postgres: EmbeddedPostgres = EmbeddedPostgres.start()
-
-        @JvmStatic
-        @DynamicPropertySource
-        fun datasource(registry: DynamicPropertyRegistry) {
-            registry.add("spring.datasource.url") { postgres.getJdbcUrl("postgres", "postgres") }
-            registry.add("spring.datasource.username") { "postgres" }
-            registry.add("spring.datasource.password") { "postgres" }
-        }
-
-        @JvmStatic
-        @AfterAll
-        fun stop() = postgres.close()
     }
 
     private fun insertConfig(version: Int, publishedAt: Instant?) {
