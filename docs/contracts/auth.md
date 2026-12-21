@@ -13,7 +13,9 @@
 | access token | JWT (HS256) | 1시간 (서버는 시계 오차 1분까지 허용) | 계정이 필요한 API의 `Authorization: Bearer <access token>` |
 | refresh token | 임의 문자열 (서버는 해시만 저장) | 60일 | `POST /auth/refresh`로 새 토큰 쌍을 받을 때만 |
 
-- 앱은 refresh token을 **iOS Keychain / Android Keystore 같은 보안 저장소**에 둔다. 앱을 지웠다 다시 깔아도 Keychain에 남아 있으면 같은 게스트 계정을 이어서 쓴다
+- 앱은 refresh token을 **iOS Keychain / Android Keystore 같은 보안 저장소**에 둔다. **이 기기에서만**, 처음 잠금 해제 뒤부터 읽을 수 있게 저장한다 (백업으로 다른 폰에 옮겨가지 않게. 두 폰이 같은 토큰을 쓰면 서로의 토큰을 무효로 만든다)
+- **앱을 지웠다 다시 깔면 게스트 계정은 이어진다고 보장할 수 없다.** Android는 보안 저장소가 같이 지워져 새 게스트가 된다. iOS는 Keychain이 남는 경우가 많지만 Apple이 보장하지 않는다. 계정을 확실히 지키려면 소셜 계정 연결(AUTH-04)이 필요하다
+- 게스트 생성 응답을 받기 전에 연결이 끊기면 서버에 쓰이지 않는 게스트 계정이 남을 수 있다 (정리 작업은 나중에)
 - access token의 `sub`는 사용자 id(UUID)다. 앱은 JWT 안을 해석하지 않고 그대로 보낸다
 - refresh token은 **한 번 쓰면 끝**이다 (회전). 새로 받은 refresh token으로 바꿔 저장한다
 
