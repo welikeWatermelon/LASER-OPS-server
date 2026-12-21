@@ -1,0 +1,73 @@
+package com.laserops.single
+
+import com.laserops.auth.UserQueryService
+import com.laserops.common.ErrorResponse
+import jakarta.validation.Valid
+import jakarta.validation.constraints.AssertTrue
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Size
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RestController
+import java.util.UUID
+
+/** 계약: docs/contracts/ranking.md. 범위를 벗어난 값은 기록 검사 전에 400 */
+data class RankingRunRequest(
+    @field:NotNull val runId: UUID?,
+    @field:NotNull @field:Min(0) val configVersion: Int?,
+    @field:NotBlank @field:Size(max = 32) val weaponCode: String?,
+    @field:NotNull @field:Min(0) @field:Max(MAX_WAVES.toLong()) val bestWave: Int?,
+    @field:NotNull @field:Min(0) val score: Int?,
+    @field:NotNull @field:Min(1) @field:Max(MAX_PLAY_MS) val playMs: Long?,
+    @field:NotNull @field:Min(0) @field:Max(1_000_000) val shots: Int?,
+    @field:NotNull @field:Min(0) @field:Max(1_000_000) val kills: Int?,
+    @field:NotNull @field:Size(max = MAX_WAVES) val waveDurationsMs: List<@NotNull @Min(0) Long>?,
+) {
+    @get:AssertTrue(message = "waveDurationsMs 길이는 bestWave와 같아야 합니다")
+    val isWaveCountMatching: Boolean
+        get() = waveDurationsMs == null || bestWave == null || waveDurationsMs.size == bestWave
+
+    fun toSubmission() = RankingRunSubmission(
+        configVersion = configVersion!!,
+        weaponCode = weaponCode!!,
+        bestWave = bestWave!!,
+        score = score!!,
+        playMs = playMs!!,
+        shots = shots!!,
+        kills = kills!!,
+        waveDurationsMs = waveDurationsMs!!,
+    )
+
+    companion object {
+        const val MAX_WAVES = 10_000
+        /** 한 판에 6시간을 넘기는 기록은 받지 않는다 */
+        const val MAX_PLAY_MS = 6L * 60 * 60 * 1000
+    }
+}
+
+data class RankingRunResponse(val runId: UUID, val status: RankingRunStatus, val bestWave: Int, val score: Int)
+
+@RestController
+class RankingController(
+    private val rankingService: RankingService,
+    private val users: UserQueryService,
+) {
+
+    @PostMapping("/ranking/runs")
+    fun submit(@AuthenticationPrincipal jwt: Jwt, @Valid @RequestBody request: RankingRunRequest): ResponseEntity<Any> {
+        val userId = runCatching { UUID.fromString(jwt.subject) }.getOrNull()?.takeIf { users.findActiveUser(it) != null }
+            ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(ErrorResponse(code = "UNAUTHORIZED", message = "로그인이 필요합니다"))
+
+        val result = rankingService.submit(userId, request.runId!!, request.toSubmission())
+        val body = result.run.let { RankingRunResponse(it.clientRunId, it.status, it.bestWave, it.score) }
+        return ResponseEntity.status(if (result.created) HttpStatus.CREATED else HttpStatus.OK).body(body)
+    }
+}
