@@ -114,3 +114,15 @@ data class MatchStateMessage(
     /** 상대가 끊겨 있으면 이 시각까지 안 돌아올 때 이번 판을 내가 이긴다 */
     val opponentLossAt: Long?,
 )
+
+/** 두 사람 누적 전적 (받는 사람 기준) */
+data class HeadToHeadView(val wins: Int, val losses: Int, val draws: Int)
+
+/** 결과 저장이 끝남. 둘의 전적(이번 경기 포함)과 공유 링크 */
+data class MatchSavedMessage(
+    val type: String = "MATCH_SAVED",
+    val matchId: UUID,
+    val headToHead: HeadToHeadView,
+    /** 링크를 못 만들었으면 null */
+    val shareUrl: String?,
+)

@@ -171,6 +171,29 @@
 - 비긴 판만 계속되면 `bestOf × 2`판에서 끝난다. 이긴 판이 같으면 `winner: DRAW`
 - 결과는 서버에 저장된다 (`matches`, `match_players`)
 
+```json
+{ "type": "MATCH_SAVED", "matchId": "…", "headToHead": { "wins": 3, "losses": 2, "draws": 0 },
+  "shareUrl": "https://…/s/aB3dE5fG" }
+```
+- `MATCH_END` 뒤에, 저장이 끝나면 온다 (보통 바로). 방의 `ROOM_STATE`(`FINISHED`)보다 늦게 올 수 있다
+- **안 올 수도 있다** (저장 실패, 그 사이 연결 끊김). 결과 화면에서 몇 초 안에 안 오면 `GET /matches/{matchId}`로 읽는다. 저장이 실패했으면 그것도 404다
+- `headToHead`: **둘의 전적** (이번 경기 포함, 받는 사람 기준). 같은 두 사람이 붙은 1:1 경기를 모두 센다
+- `shareUrl`: 결과 공유 링크 (`share.md`). 못 만들었으면 `null`
+- 결과 카드 이미지는 앱이 그려서 공유한다. 이 링크는 카드와 함께 붙여 보낸다
+
+### 결과 다시 보기 `GET /matches/{matchId}`
+
+REST, `Authorization` 필요. 앱을 다시 켰을 때 결과 화면(화면 18)을 다시 그리는 데 쓴다.
+
+```json
+{ "matchId": "…", "winner": "ME", "reason": "KO", "bestOf": 3, "wager": "설거지 일주일", "endedAt": "2026-12-22T…Z",
+  "me": { "nickname": "게스트1", "weaponCode": "BASIC", "roundsWon": 2, "shots": 12, "hits": 5 },
+  "opponent": { "nickname": "게스트2", "weaponCode": "BASIC", "roundsWon": 1, "shots": 9, "hits": 3 },
+  "headToHead": { "wins": 3, "losses": 2, "draws": 0 }, "shareUrl": "https://…/s/aB3dE5fG" }
+```
+- 경기에 나온 사람만 볼 수 있다. 아니면(없는 경기 포함) `404` `{ "code": "MATCH_NOT_FOUND" }`
+- 탈퇴한 상대의 닉네임은 "탈퇴한 사용자"
+
 ### 재접속
 
 연결이 끊겨도(앱 전환, 네트워크 흔들림) **10초 안에 다시 붙으면 그대로 이어서 한다.** 넘으면 그 판은 진다 (스펙 비기능 요구사항).

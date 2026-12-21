@@ -32,6 +32,8 @@ class MatchService(
     private val messaging: SimpMessagingTemplate,
     private val properties: MatchProperties,
     private val connections: ConnectionTracker,
+    private val matchQueries: MatchQueryService,
+    private val shareLinks: MatchShareLinks,
     private val clock: Clock,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -159,15 +161,39 @@ class MatchService(
 
     /** 결과를 저장하고 방을 끝남으로 바꾼다 (방 사람들에게 ROOM_STATE FINISHED가 간다) */
     private fun saveAndClose(result: MatchResult, version: Int) {
-        try {
+        val saved = try {
             repository.save(result, version)
+            true
         } catch (e: Exception) {
             log.error("경기 결과 저장 실패: match={}", result.matchId, e)
+            false
         }
+        // 방부터 끝냄으로 바꿔 복수전을 바로 누를 수 있게 한다
         try {
             roomLifecycle.finishMatch(result.roomCode, result.matchId)
         } catch (e: Exception) {
             log.error("방 종료 처리 실패: room={}", result.roomCode, e)
+        }
+        if (saved) sendSaved(result)
+    }
+
+    /** 저장이 끝나면 두 사람에게 누적 전적과 공유 링크를 보낸다 (MATCH_END 다음에 온다) */
+    private fun sendSaved(result: MatchResult) {
+        val link = runCatching { shareLinks.linkFor(result.matchId) }
+            .onFailure { log.error("공유 링크를 만들지 못했습니다: match={}", result.matchId, it) }
+            .getOrNull()
+        val (a, b) = result.players
+        // 한 사람이 실패해도 다른 사람에게는 보낸다. 못 받은 앱은 GET /matches/{id}로 다시 읽는다
+        listOf(a to b, b to a).forEach { (me, opponent) ->
+            try {
+                val record = matchQueries.headToHead(me.userId, opponent.userId)
+                output.send(
+                    me.userId,
+                    MatchSavedMessage(matchId = result.matchId, headToHead = HeadToHeadView(record.wins, record.losses, record.draws), shareUrl = link),
+                )
+            } catch (e: Exception) {
+                log.error("결과 저장 알림 실패: match={}, user={}", result.matchId, me.userId, e)
+            }
         }
     }
 

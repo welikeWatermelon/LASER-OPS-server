@@ -185,7 +185,7 @@ class RoomService(
                 events.publishEvent(RoomChangedEvent(code))
                 findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
             }
-            UpdateOutcome.NOT_FOUND -> RoomResult.NotFound
+            UpdateOutcome.UNCHANGED, UpdateOutcome.NOT_FOUND -> RoomResult.NotFound
             UpdateOutcome.NOT_HOST -> RoomResult.NotHost
             UpdateOutcome.NOT_WAITING -> RoomResult.NotWaiting
         }
@@ -225,6 +225,24 @@ class RoomService(
         if (rooms.leave(code, userId)) {
             // 방장이 나가 방이 닫혔으면 남아 있던 사람 모두, 아니면 나간 사람에게도 마지막 상태를 보낸다
             events.publishEvent(RoomChangedEvent(code, members))
+        }
+    }
+
+    /**
+     * 복수전 (화면 18): 끝난 방을 같은 사람·같은 규칙으로 대기로 되돌린다. 방에 남아 있는 사람 누구나 누를 수 있다.
+     * 상대가 이미 나갔으면 대기실에서 새 상대를 기다린다
+     */
+    fun rematch(code: String, userId: UUID): RoomResult {
+        if (!isValidCode(code)) return RoomResult.NotFound
+        return when (rooms.rematch(code, userId, ttlSeconds)) {
+            UpdateOutcome.UPDATED -> {
+                events.publishEvent(RoomChangedEvent(code))
+                findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
+            }
+            UpdateOutcome.UNCHANGED -> findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
+            UpdateOutcome.NOT_FOUND -> RoomResult.NotFound
+            UpdateOutcome.NOT_HOST -> RoomResult.NotInRoom
+            UpdateOutcome.NOT_WAITING -> RoomResult.NotWaiting
         }
     }
 

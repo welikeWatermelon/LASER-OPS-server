@@ -102,6 +102,13 @@ class RoomController(
         return toResponse(roomService.updateSettings(code, user.id, change), user.id)
     }
 
+    /** 복수전: 끝난 방을 대기로 되돌린다 */
+    @PostMapping("/rooms/{code}/rematch")
+    fun rematch(@AuthenticationPrincipal jwt: Jwt, @PathVariable code: String): ResponseEntity<Any> {
+        val user = activeUser(jwt) ?: return error(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "로그인이 필요합니다")
+        return toResponse(roomService.rematch(code, user.id), user.id)
+    }
+
     @PostMapping("/rooms/{code}/leave")
     fun leave(@AuthenticationPrincipal jwt: Jwt, @PathVariable code: String): ResponseEntity<Any> {
         val user = activeUser(jwt) ?: return error(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "로그인이 필요합니다")
