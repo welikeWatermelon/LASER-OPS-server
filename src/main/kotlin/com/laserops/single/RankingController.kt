@@ -14,8 +14,10 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import java.util.UUID
 
@@ -62,17 +64,41 @@ data class RankingRunResponse(val runId: UUID, val bestWave: Int, val score: Int
 @RestController
 class RankingController(
     private val rankingService: RankingService,
+    private val boardService: RankingBoardService,
     private val users: UserQueryService,
 ) {
 
     @PostMapping("/ranking/runs")
     fun submit(@AuthenticationPrincipal jwt: Jwt, @Valid @RequestBody request: RankingRunRequest): ResponseEntity<Any> {
-        val userId = runCatching { UUID.fromString(jwt.subject) }.getOrNull()?.takeIf { users.findActiveUser(it) != null }
-            ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(ErrorResponse(code = "UNAUTHORIZED", message = "로그인이 필요합니다"))
+        val userId = activeUserId(jwt) ?: return unauthorized()
 
         val result = rankingService.submit(userId, request.runId!!, request.toSubmission())
         val body = result.run.let { RankingRunResponse(it.clientRunId, it.bestWave, it.score) }
         return ResponseEntity.status(if (result.created) HttpStatus.CREATED else HttpStatus.OK).body(body)
     }
+
+    /** 전체 또는 주간 상위 50명 */
+    @GetMapping("/ranking")
+    fun top(@AuthenticationPrincipal jwt: Jwt, @RequestParam(required = false) period: String?): ResponseEntity<Any> {
+        val userId = activeUserId(jwt) ?: return unauthorized()
+        val parsed = RankingPeriod.parse(period) ?: return badPeriod()
+        return ResponseEntity.ok(boardService.top(parsed, userId))
+    }
+
+    /** 내 순위. 기록이 없으면 rank가 null */
+    @GetMapping("/ranking/me")
+    fun mine(@AuthenticationPrincipal jwt: Jwt, @RequestParam(required = false) period: String?): ResponseEntity<Any> {
+        val userId = activeUserId(jwt) ?: return unauthorized()
+        val parsed = RankingPeriod.parse(period) ?: return badPeriod()
+        return ResponseEntity.ok(boardService.mine(parsed, userId))
+    }
+
+    private fun activeUserId(jwt: Jwt): UUID? =
+        runCatching { UUID.fromString(jwt.subject) }.getOrNull()?.takeIf { users.findActiveUser(it) != null }
+
+    private fun unauthorized(): ResponseEntity<Any> =
+        ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ErrorResponse(code = "UNAUTHORIZED", message = "로그인이 필요합니다"))
+
+    private fun badPeriod(): ResponseEntity<Any> =
+        ResponseEntity.badRequest().body(ErrorResponse(code = "BAD_REQUEST", message = "period는 all 또는 weekly입니다"))
 }

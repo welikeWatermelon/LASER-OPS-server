@@ -89,11 +89,13 @@ curl -s -X POST http://localhost:8080/auth/guest              # 게스트 계정
 curl -s http://localhost:8080/me -H "Authorization: Bearer <위 응답의 accessToken>"
 ```
 
-랭킹 기록 제출은 토큰이 필요해요 (`docs/contracts/ranking.md`):
+랭킹 기록 제출·조회는 토큰이 필요해요 (`docs/contracts/ranking.md`):
 
 ```bash
 curl -s -X POST http://localhost:8080/ranking/runs -H "Authorization: Bearer <accessToken>" -H "Content-Type: application/json" \
   -d '{"runId":"11111111-1111-1111-1111-111111111111","configVersion":1,"weaponCode":"BASIC","bestWave":3,"score":1200,"playMs":90000,"shots":120,"kills":60,"waveDurationsMs":[20000,25000,30000]}'
+curl -s "http://localhost:8080/ranking?period=weekly" -H "Authorization: Bearer <accessToken>"   # 주간 상위 50명
+curl -s http://localhost:8080/ranking/me -H "Authorization: Bearer <accessToken>"                # 내 순위
 ```
 
 로그인 없이 부를 수 있는 건 `/health`, `/actuator/health`, `/config/game`, `/auth/guest`, `/auth/refresh`뿐이고, 나머지는 토큰이 필요해요 (`docs/contracts/auth.md`).

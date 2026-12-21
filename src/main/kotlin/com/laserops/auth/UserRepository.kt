@@ -44,6 +44,15 @@ class UserRepository(private val jdbc: JdbcClient) {
             .optional()
             .orElse(null)
 
+    fun findActiveNicknames(ids: Collection<UUID>): Map<UUID, String> {
+        if (ids.isEmpty()) return emptyMap()
+        return jdbc.sql("select id, nickname from users where id in (:ids) and deleted_at is null")
+            .param("ids", ids.distinct())
+            .query { rs, _ -> rs.getObject("id", UUID::class.java) to rs.getString("nickname") }
+            .list()
+            .toMap()
+    }
+
     private fun toUser(rs: ResultSet) = UserAccount(
         id = rs.getObject("id", UUID::class.java),
         nickname = rs.getString("nickname"),
