@@ -58,11 +58,13 @@ PowerShell을 쓸 때는 `C:\projects\LASER\LASER-OPS-server\infra` 폴더에서
 **UCRT64 터미널**, `/c/projects/LASER/LASER-OPS-server` 폴더(레포 루트)에서:
 
 ```bash
-./gradlew test      # 테스트 (Docker 없이 돌아요. DB 테스트는 임베디드 PostgreSQL을 자동으로 받아서 써요)
+./gradlew test      # 테스트. PostgreSQL은 임베디드로 자동, Redis는 위 docker compose의 redis(6379)를 써요
 ./gradlew bootRun   # 서버 실행, 끄기는 Ctrl+C
 ```
 
 PowerShell에서는 `C:\projects\LASER\LASER-OPS-server` 폴더에서 `.\gradlew.bat test`, `.\gradlew.bat bootRun`을 치면 돼요.
+
+테스트할 때 Redis 포트를 바꿨다면 `TEST_REDIS_PORT=포트 ./gradlew test`처럼 넘겨요 (UCRT64).
 
 서버를 켜둔 채로 **새 UCRT64 터미널**(폴더는 아무 데나)에서 확인해요:
 
@@ -96,6 +98,13 @@ curl -s -X POST http://localhost:8080/ranking/runs -H "Authorization: Bearer <ac
   -d '{"runId":"11111111-1111-1111-1111-111111111111","configVersion":1,"weaponCode":"BASIC","bestWave":3,"score":1200,"playMs":90000,"shots":120,"kills":60,"waveDurationsMs":[20000,25000,30000]}'
 curl -s "http://localhost:8080/ranking?period=weekly" -H "Authorization: Bearer <accessToken>"   # 주간 상위 50명
 curl -s http://localhost:8080/ranking/me -H "Authorization: Bearer <accessToken>"                # 내 순위
+```
+
+1:1 대결방 (`docs/contracts/rooms.md`):
+
+```bash
+curl -s -X POST http://localhost:8080/rooms -H "Authorization: Bearer <accessToken>" -H "Content-Type: application/json" -d '{"mode":"DUEL"}'
+curl -s -X POST http://localhost:8080/rooms/<code>/join -H "Authorization: Bearer <다른 사람 accessToken>"
 ```
 
 로그인 없이 부를 수 있는 건 `/health`, `/actuator/health`, `/config/game`, `/auth/guest`, `/auth/refresh`뿐이고, 나머지는 토큰이 필요해요 (`docs/contracts/auth.md`).

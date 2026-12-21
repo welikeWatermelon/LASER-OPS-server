@@ -263,7 +263,7 @@ class AuthIntegrationTest(
             status { isForbidden() }
             jsonPath("$.code") { value("FORBIDDEN") }
         }
-        // 헬스 체크는 로그인 없이 닿는다 (테스트에는 Redis가 없어서 DOWN=503이 정상)
+        // 헬스 체크는 로그인 없이 닿는다
         val healthStatus = mockMvc.get("/actuator/health").andReturn().response.status
         assertThat(healthStatus).isNotIn(401, 403)
     }
