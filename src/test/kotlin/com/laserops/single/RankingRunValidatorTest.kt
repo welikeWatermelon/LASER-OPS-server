@@ -83,11 +83,13 @@ class RankingRunValidatorTest {
 
     @Test
     fun `그 시각까지 쏠 수 없는 속도로 잡음`() {
-        // 1초에 최대 5발 + 1 → 0~1초에 드론 7마리는 불가능 (간격은 200ms씩 지켜도)
-        val fast = (0 until 7).map { KillEvent(it * 200, "DUMMY") }
-        val run = honest.copy(kills = fast, score = TimeAttack.score(fast, config.enemies)!!.toInt(), hits = 7)
+        // 탱커는 3발. 200ms까지는 최대 2발이라 200ms에 탱커를 쓰러뜨릴 수 없다 (처치 간격은 지켜도)
+        val fast = listOf(KillEvent(200, "TANK"), KillEvent(400, "TANK"))
+        val run = honest.copy(kills = fast, score = TimeAttack.score(fast, config.enemies)!!.toInt(), hits = 6)
         assertThat(reasons(run)).containsExactly("KILL_PACE_EXCEEDED")
-        assertThat(reasons(run.copy(kills = fast.drop(1), score = TimeAttack.score(fast.drop(1), config.enemies)!!.toInt()))).isEmpty()
+        // 400ms에 3발째, 1000ms에 6발째면 가능
+        val ok = listOf(KillEvent(400, "TANK"), KillEvent(1_000, "TANK"))
+        assertThat(reasons(run.copy(kills = ok, score = TimeAttack.score(ok, config.enemies)!!.toInt()))).isEmpty()
     }
 
     @Test
