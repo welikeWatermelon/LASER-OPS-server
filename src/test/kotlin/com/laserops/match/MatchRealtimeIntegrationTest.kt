@@ -20,6 +20,7 @@ import org.springframework.messaging.simp.stomp.StompSession
 import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter
 import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.servlet.MockMvc
+import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
 import org.springframework.web.socket.WebSocketHttpHeaders
 import org.springframework.web.socket.client.standard.StandardWebSocketClient
@@ -327,5 +328,59 @@ class MatchRealtimeIntegrationTest(
         host.session.listen("/app/matches/$matchId/state", reply)
         val error = reply.await("ERROR")
         assertThat(error["code"].asString()).isEqualTo("MATCH_NOT_FOUND")
+    }
+
+    @Test
+    fun `경기가 끝나면 둘의 전적과 공유 링크가 오고, 복수전을 하면 전적이 쌓인다`() {
+        val host = guest()
+        val friend = guest()
+        val (code, firstMatch) = startDuel(host, friend, """{"bestOf":1,"wager":"설거지 <b>일주일</b>"}""")
+        awaitRoundLive(host)
+        fire(host, firstMatch)
+        assertThat(host.match.await("MATCH_END")["winner"].asString()).isEqualTo("ME")
+        val saved = host.match.await("MATCH_SAVED")
+        assertThat(saved["headToHead"]["wins"].asInt()).isEqualTo(1)
+        val shareUrl = saved["shareUrl"].asString()
+        assertThat(friend.match.await("MATCH_SAVED")["headToHead"]["losses"].asInt()).isEqualTo(1)
+
+        // 결과 다시 보기: 경기에 나온 사람만
+        val view = jsonMapper.readTree(
+            mockMvc.get("/matches/$firstMatch") { header("Authorization", "Bearer ${friend.token}") }.andReturn().response.contentAsString,
+        )
+        assertThat(view["winner"].asString()).isEqualTo("OPPONENT")
+        assertThat(view["me"]["roundsWon"].asInt()).isEqualTo(0)
+        assertThat(view["opponent"]["hits"].asInt()).isEqualTo(1)
+        assertThat(view["shareUrl"].asString()).isEqualTo(shareUrl)
+        assertThat(mockMvc.get("/matches/$firstMatch") { header("Authorization", "Bearer ${guest().token}") }.andReturn().response.status).isEqualTo(404)
+
+        // 공유 페이지: 로그인 없이, 내기 내용은 HTML로 해석되지 않게
+        val page = mockMvc.get(java.net.URI.create(shareUrl).path).andReturn().response
+        assertThat(page.status).isEqualTo(200)
+        assertThat(page.contentAsString).contains("1 : 0").contains("og:title").contains("&lt;b&gt;").doesNotContain("<b>일주일")
+        assertThat(mockMvc.get("/s/zzzzzzzz").andReturn().response.status).isEqualTo(404)
+
+        // 복수전: 같은 방이 대기로 돌아가고 준비가 풀린다
+        val finished = generateSequence { host.room.poll(5, TimeUnit.SECONDS) }
+            .first { it["type"].asString() == "ROOM_STATE" && it["room"]["state"].asString() == "FINISHED" }
+        assertThat(finished).isNotNull()
+        val rematch = mockMvc.post("/rooms/$code/rematch") { header("Authorization", "Bearer ${friend.token}") }.andReturn().response
+        assertThat(rematch.status).isEqualTo(200)
+        val waiting = jsonMapper.readTree(rematch.contentAsString)
+        assertThat(waiting["state"].asString()).isEqualTo("WAITING")
+        assertThat(waiting["players"].size()).isEqualTo(2)
+        assertThat((0 until 2).map { waiting["players"][it]["ready"].asBoolean() }).containsOnly(false)
+        assertThat(waiting["settings"]["bestOf"].asInt()).isEqualTo(1)
+        // 대기 중인 방에는 복수전이 안 된다
+        assertThat(mockMvc.post("/rooms/$code/rematch") { header("Authorization", "Bearer ${host.token}") }.andReturn().response.status).isEqualTo(409)
+
+        host.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))
+        friend.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))
+        val second = host.match.await("MATCH_START")["matchId"].asString()
+        assertThat(second).isNotEqualTo(firstMatch)
+        awaitRoundLive(friend)
+        fire(friend, second)
+        friend.match.await("MATCH_END")
+        val record = friend.match.await("MATCH_SAVED")["headToHead"]
+        assertThat(listOf(record["wins"].asInt(), record["losses"].asInt(), record["draws"].asInt())).containsExactly(1, 1, 0)
     }
 }

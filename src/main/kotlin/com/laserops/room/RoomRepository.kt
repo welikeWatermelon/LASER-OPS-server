@@ -75,6 +75,10 @@ class RoomRepository(
     fun abortStart(code: String, matchId: UUID): Boolean =
         redis.execute(ABORT_START, listOf(roomKey(code), playersKey(code)), matchId.toString()) == 1L
 
+    /** 복수전: 끝난 방을 같은 사람·같은 규칙으로 대기로 되돌린다. 방에 있는 사람만 */
+    fun rematch(code: String, userId: UUID, ttlSeconds: Long): UpdateOutcome =
+        UpdateOutcome.valueOf(redis.execute(REMATCH, listOf(roomKey(code), playersKey(code)), userId.toString(), ttlSeconds.toString(), code))
+
     /** 경기가 끝났다. 결과를 보여줄 동안만 남긴다 */
     fun finish(code: String, matchId: UUID, ttlSeconds: Long): Boolean =
         redis.execute(FINISH, listOf(roomKey(code), playersKey(code)), matchId.toString(), ttlSeconds.toString()) == 1L
@@ -277,6 +281,29 @@ class RoomRepository(
             return 1
             """.trimIndent(),
             Long::class.java,
+        )
+
+        val REMATCH: RedisScript<String> = RedisScript.of(
+            """
+            if redis.call('EXISTS', KEYS[1]) == 0 then return 'NOT_FOUND' end
+            if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 0 then return 'NOT_HOST' end
+            if redis.call('HGET', KEYS[1], 'state') ~= 'FINISHED' then return 'NOT_WAITING' end
+            redis.call('HSET', KEYS[1], 'state', 'WAITING')
+            redis.call('HDEL', KEYS[1], 'matchId')
+            local all = redis.call('HGETALL', KEYS[2])
+            for i = 1, #all, 2 do
+                local player = cjson.decode(all[i + 1])
+                player.ready = false
+                player.weaponCode = cjson.null
+                redis.call('HSET', KEYS[2], all[i], cjson.encode(player))
+                redis.call('SET', 'user:' .. all[i] .. ':room', ARGV[3], 'EX', ARGV[2])
+            end
+            redis.call('HINCRBY', KEYS[1], 'version', 1)
+            redis.call('EXPIRE', KEYS[1], ARGV[2])
+            redis.call('EXPIRE', KEYS[2], ARGV[2])
+            return 'UPDATED'
+            """.trimIndent(),
+            String::class.java,
         )
 
         val FINISH: RedisScript<Long> = RedisScript.of(

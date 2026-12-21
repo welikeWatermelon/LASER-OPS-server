@@ -114,6 +114,20 @@
 - 상대는 `GET /rooms/{code}`로 바뀐 규칙을 본다. 실시간으로 알려주는 건 DUEL-04 WebSocket에서
 - 내기 내용은 경기가 끝나면 `matches.wager_text`에 남는다
 
+## POST /rooms/{code}/rematch
+
+복수전 (화면 18). 끝난 방(`FINISHED`)을 **같은 사람·같은 규칙**으로 대기(`WAITING`)로 되돌린다. 방에 남아 있는 사람 누구나 누를 수 있다. 본문 없음.
+
+| 응답 | 언제 |
+| --- | --- |
+| `200 OK` RoomView | 대기로 돌아감. 모두의 준비가 풀리고, 방 만료가 30분으로 다시 늘어난다 |
+| `403` `{ "code": "NOT_IN_ROOM" }` | 방에 없는 사람 |
+| `404` `{ "code": "ROOM_NOT_FOUND" }` | 없는 방 (끝난 뒤 5분이 지나 사라짐 포함) |
+| `409` `{ "code": "ROOM_NOT_WAITING" }` | 끝난 방이 아님 (이미 누가 복수전을 눌러 대기 중이거나 경기 중) |
+
+- 방 사람들에게 `ROOM_STATE`(`WAITING`)가 간다. 상대가 이미 나갔으면 대기실에서 새 상대를 기다린다
+- 둘 다 다시 준비하면 새 경기가 시작된다 (새 `matchId`)
+
 ## POST /rooms/{code}/leave
 
 본문 없음. 항상 `204 No Content` (없는 방, 들어와 있지 않던 사람이어도).
