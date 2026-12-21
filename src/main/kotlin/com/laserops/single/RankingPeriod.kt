@@ -27,9 +27,9 @@ enum class RankingPeriod {
         val ZONE: ZoneId = ZoneId.of("Asia/Seoul")
         private val FAR_FUTURE: Instant = Instant.parse("9999-01-01T00:00:00Z")
 
-        /** "all" / "weekly" (대소문자 무시). 그 밖이면 null */
-        fun parse(value: String?): RankingPeriod? = when (value?.lowercase()) {
-            null, "all" -> ALL
+        /** "all" / "weekly" (대소문자 무시). 없거나 빈 값이면 ALL, 그 밖이면 null */
+        fun parse(value: String?): RankingPeriod? = when (value?.trim()?.lowercase()) {
+            null, "", "all" -> ALL
             "weekly" -> WEEKLY
             else -> null
         }

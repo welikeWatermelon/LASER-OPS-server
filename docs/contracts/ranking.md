@@ -67,7 +67,7 @@
 
 ## GET /ranking?period=all|weekly
 
-`Authorization: Bearer <access token>` 필요. `period`를 빼면 `all`. 대소문자는 가리지 않는다.
+`Authorization: Bearer <access token>` 필요. `period`를 빼거나 비우면 `all`. 대소문자는 가리지 않는다.
 
 ```json
 {

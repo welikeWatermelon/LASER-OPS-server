@@ -22,7 +22,7 @@ data class MyRankRow(val totalPlayers: Int, val best: RankedBest?)
  *
  * 순서: 최고 웨이브 높은 순 → 그 웨이브에 먼저 도달한 순 → user_id.
  * 점수는 서버가 검증할 수 없어서 순서에 쓰지 않는다 (docs/contracts/ranking.md).
- * 같은 사용자가 같은 웨이브를 여러 번 냈으면 가장 먼저 낸 기록이 대표다.
+ * 같은 사용자가 같은 웨이브를 여러 번 냈으면 가장 먼저 낸 기록이 대표다 (시각까지 같으면 id로 고정).
  */
 @Repository
 class RankingBoardRepository(private val jdbc: JdbcClient) {
@@ -66,10 +66,10 @@ class RankingBoardRepository(private val jdbc: JdbcClient) {
     private companion object {
         const val RANKED = """
             with best as (
-                select distinct on (user_id) user_id, best_wave, weapon_code, created_at
+                select distinct on (user_id) user_id, best_wave, weapon_code, created_at, id
                 from ranking_runs
                 where status = 'VALID' and created_at >= :from and created_at < :to
-                order by user_id, best_wave desc, created_at asc
+                order by user_id, best_wave desc, created_at asc, id
             ),
             ranked as (
                 select best.*, row_number() over (order by best_wave desc, created_at asc, user_id) as rank

@@ -29,6 +29,7 @@ class RankingPeriodTest {
     @Test
     fun `기간 값 읽기`() {
         assertThat(RankingPeriod.parse(null)).isEqualTo(RankingPeriod.ALL)
+        assertThat(RankingPeriod.parse("")).isEqualTo(RankingPeriod.ALL)
         assertThat(RankingPeriod.parse("Weekly")).isEqualTo(RankingPeriod.WEEKLY)
         assertThat(RankingPeriod.parse("monthly")).isNull()
     }

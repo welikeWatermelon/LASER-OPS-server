@@ -171,6 +171,39 @@ class RankingBoardIntegrationTest(
     }
 
     @Test
+    fun `같은 웨이브를 여러 번 냈으면 처음 낸 기록의 무기가 대표`() {
+        val a = guest()
+        insertRun(a, 8, LAST_MONTH.plusSeconds(10), weapon = "SHOTGUN")
+        insertRun(a, 8, LAST_MONTH, weapon = "RIFLE")
+        insertRun(a, 6, LAST_MONTH.minusSeconds(10), weapon = "BASIC")
+        val entries = getJson("/ranking", a.token)["entries"]
+        assertThat(entries.size()).isEqualTo(1)
+        assertThat(entries[0]["weaponCode"].asString()).isEqualTo("RIFLE")
+    }
+
+    @Test
+    fun `50위 밖이어도 내 순위가 나온다`() {
+        repeat(55) { i -> insertRun(guest(), 100 + i, LAST_MONTH) }
+        val me = guest()
+        insertRun(me, 1, LAST_MONTH)
+        val mine = getJson("/ranking/me", me.token)
+        assertThat(mine["rank"].asInt()).isEqualTo(56)
+        assertThat(mine["totalPlayers"].asInt()).isEqualTo(56)
+        assertThat(getJson("/ranking", me.token)["entries"].items().none { it["isMe"].asBoolean() }).isTrue()
+    }
+
+    @Test
+    fun `탈퇴한 계정은 목록에서 빠진다`() {
+        val gone = guest()
+        val stay = guest()
+        insertRun(gone, 20, LAST_MONTH)
+        insertRun(stay, 10, LAST_MONTH)
+        jdbc.sql("update users set deleted_at = now() where id = :id").param("id", gone.id).update()
+        val entries = getJson("/ranking", stay.token)["entries"]
+        assertThat(entries.items().map { it["nickname"].asString() }).containsExactly(stay.nickname)
+    }
+
+    @Test
     fun `기간 값이 틀리면 400, 로그인 없으면 401`() {
         val token = guest().token
         assertThat(getJson("/ranking?period=monthly", token, 400)["code"].asString()).isEqualTo("BAD_REQUEST")
