@@ -134,7 +134,7 @@
 { "type": "ROUND_START", "matchId": "…", "round": 1, "serverTime": 1766300000000,
   "startsAt": 1766300003000, "endsAt": 1766300093000, "hp": { "me": 100, "opponent": 100 }, "score": { "me": 0, "opponent": 0 } }
 ```
-- `serverTime`: 서버가 이 메시지를 만든 시각. 앱은 `받은 시각 - serverTime`으로 시계 차이를 어림해 카운트다운을 맞춘다
+- `serverTime`: 서버가 이 메시지를 만든 시각. 앱은 `serverTime - 받은 시각`(위 "시계 맞추기"의 offset)으로 시계 차이를 어림해 카운트다운을 맞춘다. 전송 지연만큼 실제보다 작게 나오므로, 같은 경기 안에서는 가장 큰 값을 쓰면 더 정확하다
 
 ```json
 { "type": "HIT", "matchId": "…", "round": 1, "shotId": "…", "target": "OPPONENT", "damage": 100, "remainingHp": 0 }

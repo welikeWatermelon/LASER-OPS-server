@@ -63,28 +63,35 @@ class GameConfigIntegrationTest(
     }
 
     @Test
-    fun `마이그레이션의 첫 설정을 API로 내려준다`() {
+    fun `마이그레이션의 설정 중 최신(v2, 임시 스토리 구성)을 API로 내려준다`() {
         mockMvc.get("/config/game").andExpect {
             status { isOk() }
-            header { string("ETag", "\"1\"") }
-            jsonPath("$.version") { value(1) }
-            jsonPath("$.publishedAt") { value("2026-12-21T00:00:00Z") }
+            header { string("ETag", "\"2\"") }
+            jsonPath("$.version") { value(2) }
+            jsonPath("$.publishedAt") { value("2026-12-21T12:00:00Z") }
             jsonPath("$.weapons[0].code") { value("BASIC") }
             jsonPath("$.weapons[0].reloadMs") { value(1500) }
             jsonPath("$.enemies[0].code") { value("DUMMY") }
             jsonPath("$.enemies[0].radiusM") { value(0.3) }
-            jsonPath("$.stages") { isEmpty() }
+            jsonPath("$.stages.length()") { value(5) }
+            jsonPath("$.stages[0].code") { value("1-1") }
+            jsonPath("$.stages[4].waves.length()") { value(3) }
         }
     }
 
     @Test
+    fun `첫 설정 v1은 스테이지가 비어 있다`() {
+        assertThat(repository.findPublishedVersion(1, NOW)?.stages?.isEmpty).isTrue()
+    }
+
+    @Test
     fun `API도 고정 시각 기준으로 최신 배포 버전을 고른다`() {
-        insertConfig(version = 2, publishedAt = NOW.minusSeconds(60))
-        insertConfig(version = 3, publishedAt = NOW.plusSeconds(60))
+        insertConfig(version = 3, publishedAt = NOW.minusSeconds(60))
+        insertConfig(version = 4, publishedAt = NOW.plusSeconds(60))
 
         mockMvc.get("/config/game").andExpect {
             status { isOk() }
-            header { string("ETag", "\"2\"") }
+            header { string("ETag", "\"3\"") }
         }
     }
 
@@ -103,33 +110,33 @@ class GameConfigIntegrationTest(
             "[{\"code\":\"BASIC\",\"name\":\"기본\",\"damage\":0,\"rpm\":300,\"magazineSize\":30,\"reloadMs\":1500}]"
         val enemy = VALID_ENEMIES
         jdbc.sql(
-            "insert into game_configs (version, weapons, enemies, published_at) values (2, :w::jsonb, :e::jsonb, :p)",
+            "insert into game_configs (version, weapons, enemies, published_at) values (3, :w::jsonb, :e::jsonb, :p)",
         ).param("w", weaponWithZeroDamage).param("e", enemy).param("p", NOW.minusSeconds(60).atOffset(ZoneOffset.UTC)).update()
         // 필드가 빠진 버전 (reloadMs 없음)
         jdbc.sql(
-            "insert into game_configs (version, weapons, enemies, published_at) values (3, :w::jsonb, :e::jsonb, :p)",
+            "insert into game_configs (version, weapons, enemies, published_at) values (4, :w::jsonb, :e::jsonb, :p)",
         ).param("w", "[{\"code\":\"BASIC\",\"name\":\"기본\",\"damage\":100,\"rpm\":300,\"magazineSize\":30}]")
             .param("e", enemy).param("p", NOW.minusSeconds(30).atOffset(ZoneOffset.UTC)).update()
 
-        assertThat(repository.findLatestPublished(NOW)?.version).isEqualTo(1)
+        assertThat(repository.findLatestPublished(NOW)?.version).isEqualTo(2)
     }
 
     @Test
     fun `배포 시각이 없거나 미래인 버전은 내려주지 않는다`() {
         val now = NOW
-        insertConfig(version = 2, publishedAt = null)
-        insertConfig(version = 3, publishedAt = now.plusSeconds(60))
+        insertConfig(version = 3, publishedAt = null)
+        insertConfig(version = 4, publishedAt = now.plusSeconds(60))
 
-        assertThat(repository.findLatestPublished(now)?.version).isEqualTo(1)
+        assertThat(repository.findLatestPublished(now)?.version).isEqualTo(2)
     }
 
     @Test
     fun `배포된 버전 중 가장 큰 버전을 내려준다`() {
         val now = NOW
-        insertConfig(version = 2, publishedAt = now.minusSeconds(60))
-        insertConfig(version = 3, publishedAt = now.plusSeconds(60))
+        insertConfig(version = 3, publishedAt = now.minusSeconds(60))
+        insertConfig(version = 4, publishedAt = now.plusSeconds(60))
 
-        assertThat(repository.findLatestPublished(now)?.version).isEqualTo(2)
+        assertThat(repository.findLatestPublished(now)?.version).isEqualTo(3)
     }
 
     @Test

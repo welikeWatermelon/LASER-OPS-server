@@ -53,7 +53,26 @@ If-None-Match: "3"        (선택. 폰에 저장된 설정의 ETag)
 | `enemies[].name` | string | 표시용 이름 |
 | `enemies[].hp` | int | 체력 |
 | `enemies[].radiusM` | number | 명중 판정 반지름(m). `game-events.md`의 각도 판정에 쓴다 |
-| `stages` | array | 스토리 스테이지 정의. SGL-02에서 채운다. 지금은 빈 배열 |
+| `stages` | array | 스토리 스테이지 정의 (아래 "스테이지"). v1은 빈 배열, v2부터 임시 챕터 1 |
+
+## 스테이지 (SGL-02)
+
+```json
+{ "code": "1-2", "chapter": 1, "order": 2, "name": "둘러싸임",
+  "waves": [ { "enemies": [ { "code": "DUMMY", "count": 3 } ] }, { "enemies": [ { "code": "DUMMY", "count": 4 } ] } ],
+  "stars": { "minHpRatio": 0.5, "minAccuracy": 0.7 } }
+```
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `code` | string | 스테이지 코드. 영문·숫자·`-`·`_` 1~32자. 진행도·결과 제출에 쓴다 |
+| `chapter`, `order` | int | 챕터와 챕터 안 순서 (1부터. `1.0`처럼 소수점이 붙은 정수도 받는다). **(chapter, order) 순서로 앞 스테이지를 깨야 다음이 열린다** |
+| `name` | string | 표시용 이름 |
+| `waves[].enemies[]` | `{code, count}` | 웨이브마다 나오는 적 종류(`enemies[].code`)와 마릿수(1~200). 웨이브는 1~50개 |
+| `stars` | object (선택) | 별 기준. 빼거나 `null`이면 `minHpRatio` 0.5, `minAccuracy` 0.7. 둘 다 0~1 |
+
+- 별: 클리어 1개 + 남은 HP 비율이 `minHpRatio` 이상이면 1개 + 명중률(맞힌 수/쏜 수)이 `minAccuracy` 이상이면 1개 (screens.md 화면 4)
+- **v2(2026-12-21 배포)는 임시 구성**: 챕터 1, 스테이지 1-1 ~ 1-5, 적은 모두 `DUMMY`. 적 AI(SGL-01)·기획이 정해지면 새 버전으로 바꾼다
 
 ## 값 규칙
 
@@ -61,6 +80,7 @@ If-None-Match: "3"        (선택. 폰에 저장된 설정의 ETag)
 
 - `version` 1 이상 (앱 내장 기본값만 0)
 - `weapons`, `enemies`는 하나 이상. `stages`는 배열
+- `stages`: 위 "스테이지" 모양. `code`와 (chapter, order)는 겹치지 않고, 웨이브의 적 `code`는 `enemies`에 있어야 한다
 - 모든 `code`, `name`은 빈 문자열이 아님. 같은 목록 안에서 `code`는 겹치지 않음
 - `damage`, `rpm`, `magazineSize`, `reloadMs`, `hp`는 1 이상 정수
 - `radiusM`은 0보다 큰 수
