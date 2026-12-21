@@ -68,7 +68,7 @@ class GameConfigIntegrationTest(
             status { isOk() }
             header { string("ETag", "\"3\"") }
             jsonPath("$.version") { value(3) }
-            jsonPath("$.publishedAt") { value("2026-12-21T12:00:00Z") }
+            jsonPath("$.publishedAt") { value("2026-12-21T19:00:00Z") }
             jsonPath("$.weapons[0].code") { value("BASIC") }
             jsonPath("$.weapons[0].reloadMs") { value(1500) }
             jsonPath("$.enemies[0].code") { value("DUMMY") }
@@ -81,6 +81,15 @@ class GameConfigIntegrationTest(
             jsonPath("$.stages[0].briefing") { exists() }
             jsonPath("$.stages[4].waves[1].enemies[0].code") { value("BOSS") }
         }
+    }
+
+    @Test
+    fun `행동 값이 없는 옛 설정(v2)은 기본값으로 읽는다`() {
+        val dummy = repository.findPublishedVersion(2, NOW)!!.enemies[0]
+        assertThat(dummy.role).isEqualTo("DRONE")
+        assertThat(dummy.speedMps).isEqualTo(0.22)
+        assertThat(dummy.rankingWeight).isEqualTo(1)
+        assertThat(dummy.points).isEqualTo(100)
     }
 
     @Test

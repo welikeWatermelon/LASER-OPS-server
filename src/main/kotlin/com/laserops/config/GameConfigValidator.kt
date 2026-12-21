@@ -30,7 +30,7 @@ object GameConfigValidator {
             if (e.points !in 1..EnemyStat.MAX_POINTS) add("enemies[$i] ${e.code}: points는 1 ~ ${EnemyStat.MAX_POINTS}")
             if (e.role !in EnemyStat.ROLES) add("enemies[$i] ${e.code}: role은 ${EnemyStat.ROLES.joinToString("·")}")
             if (!(e.speedMps > 0 && e.speedMps <= 5)) add("enemies[$i] ${e.code}: speedMps는 0 초과 5 이하")
-            // 적은 플레이어 주변 2~5m에 나온다 (spec SGL-01)
+            // 적은 플레이어 주변 4.2~5m에서 나와 멈추는 거리까지 다가온다 (spec SGL-01: 2~5m. 돌격형은 더 붙는다)
             if (!(e.stopDistanceM >= 0.5 && e.stopDistanceM <= 5)) add("enemies[$i] ${e.code}: stopDistanceM은 0.5 ~ 5")
             if (e.attackEveryMs !in 500..60_000) add("enemies[$i] ${e.code}: attackEveryMs는 500 ~ 60000")
             if (e.attackDamage !in 0..100) add("enemies[$i] ${e.code}: attackDamage는 0 ~ 100")

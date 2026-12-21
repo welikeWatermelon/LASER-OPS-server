@@ -29,6 +29,11 @@ object TimeAttack {
     const val COMBO_STEP_PERCENT = 10
     /** 콤보 보너스는 +100%까지 (11연속부터 2배) */
     const val COMBO_MAX_STEPS = 10
+    /**
+     * 이 설정 버전부터 랭킹을 인정한다 (랭킹 시즌). 점수 기준(points·hp·무기)이 바뀌는 설정을 배포할 때 올린다.
+     * v3(적 4종)부터 시즌 1. 옛 버전과 앱 내장 기본값(0 → v1)으로 한 기록은 의심으로 저장돼 순위에 안 나온다
+     */
+    const val SEASON_MIN_CONFIG_VERSION = 3
 
     /**
      * 처치 목록으로 점수를 다시 계산한다. 첫 처치는 콤보 1(보너스 없음), 이어질 때마다 +1.
@@ -66,6 +71,7 @@ object RankingRunValidator {
             add("UNKNOWN_CONFIG_VERSION")
             return@buildList
         }
+        if (config.version < TimeAttack.SEASON_MIN_CONFIG_VERSION) add("OLD_SEASON_CONFIG")
         val weapon = config.weapons.find { it.code == run.weaponCode }
         if (weapon == null) {
             add("UNKNOWN_WEAPON")
@@ -76,6 +82,8 @@ object RankingRunValidator {
             add("UNKNOWN_ENEMY")
             return@buildList
         }
+        // 랭킹에 나오지 않는 적(rankingWeight 0, 예: 보스)을 잡았다는 기록
+        if (run.kills.any { enemies.getValue(it.enemyCode).rankingWeight == 0 }) add("ENEMY_NOT_IN_RANKING")
 
         // 첫 발은 0초에 쏠 수 있으므로 +1
         fun maxShotsUntil(ms: Int): Long = ms.toLong() * weapon.rpm / 60_000 + 1

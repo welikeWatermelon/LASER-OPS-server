@@ -39,7 +39,8 @@ select 3, weapons,
           "waves": [{"enemies": [{"code": "DUMMY", "count": 3}, {"code": "CHARGER", "count": 2}]},
                     {"enemies": [{"code": "BOSS", "count": 1}]}]}
        ]'::jsonb,
-       '2026-12-21T12:00:00Z'
+       -- 2026-12-22 04:00 KST
+       '2026-12-21T19:00:00Z'
 from game_configs where version = 2;
 
 do $$
@@ -49,5 +50,6 @@ begin
     end if;
 end $$;
 
--- 점수 기준이 바뀌므로 지금까지의 랭킹 기록을 정리한다 (출시 전)
+-- 점수 기준이 바뀌므로 지금까지의 랭킹 기록을 정리한다 (출시 전이라서만 이렇게 한다.
+-- 운영 데이터가 생긴 뒤에는 시드 마이그레이션에서 지우지 않고 시즌(TimeAttack.SEASON_MIN_CONFIG_VERSION)만 올린다)
 delete from ranking_runs;
