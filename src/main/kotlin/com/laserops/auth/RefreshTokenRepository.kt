@@ -60,12 +60,12 @@ class RefreshTokenRepository(private val jdbc: JdbcClient) {
             .optional()
             .orElse(null)
 
-    fun revoke(id: UUID, now: Instant) {
+    /** 이번 호출로 무효가 됐으면 true. 이미 무효였으면 false (잠금이 없어도 두 번 발급되지 않게) */
+    fun revoke(id: UUID, now: Instant): Boolean =
         jdbc.sql("update refresh_tokens set revoked_at = :now where id = :id and revoked_at is null")
             .param("id", id)
             .param("now", now.atOffset(ZoneOffset.UTC))
-            .update()
-    }
+            .update() == 1
 
     /** 같은 로그인에서 이어진 토큰을 전부 무효로 */
     fun revokeFamily(familyId: UUID, now: Instant): Int =

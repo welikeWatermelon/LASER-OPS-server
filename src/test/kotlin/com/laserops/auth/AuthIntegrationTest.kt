@@ -16,12 +16,15 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
 import org.springframework.test.web.servlet.post
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -36,7 +39,11 @@ class AuthIntegrationTest(
     @Autowired private val clock: MutableClock,
     @Autowired private val authService: AuthService,
     @Autowired private val jdbc: JdbcClient,
+    @Autowired private val userRepository: UserRepository,
+    @Autowired transactionManager: PlatformTransactionManager,
 ) : PostgresIntegrationTest() {
+
+    private val transactions = TransactionTemplate(transactionManager)
 
     @TestConfiguration
     class ClockConfig {
@@ -69,7 +76,7 @@ class AuthIntegrationTest(
         val guest = startGuest()
 
         assertThat(guest["user"]["isGuest"].asBoolean()).isTrue()
-        assertThat(guest["user"]["nickname"].asString()).matches("게스트\\d{6}")
+        assertThat(guest["user"]["nickname"].asString()).matches("게스트\\d{8}")
         assertThat(guest["tokens"]["accessTokenExpiresAt"].asString()).isEqualTo(clock.instant().plus(Duration.ofHours(1)).toString())
 
         me(guest.accessToken).andExpect {
@@ -132,7 +139,8 @@ class AuthIntegrationTest(
         val guest = startGuest()
         val renewed = jsonMapper.readTree(refresh(guest.refreshToken).andReturn().response.contentAsString)
 
-        // 훔친 옛 토큰을 누군가 쓴다
+        // 10초가 지난 뒤 훔친 옛 토큰을 누군가 쓴다
+        clock.advance(Duration.ofSeconds(11))
         refresh(guest.refreshToken).andExpect { status { isUnauthorized() } }
 
         // 정상 사용자가 가진 새 토큰도 이제 안 된다
@@ -144,6 +152,7 @@ class AuthIntegrationTest(
         val victim = startGuest()
         val other = startGuest()
         refresh(victim.refreshToken)
+        clock.advance(Duration.ofSeconds(11))
         refresh(victim.refreshToken) // 재사용 → victim 묶음만 무효
 
         refresh(other.refreshToken).andExpect { status { isOk() } }
@@ -169,7 +178,9 @@ class AuthIntegrationTest(
         }
         mockMvc.post("/auth/refresh") { contentType = MediaType.APPLICATION_JSON }.andExpect {
             status { isBadRequest() }
+            jsonPath("$.code") { value("BAD_REQUEST") }
         }
+        refresh("x".repeat(129)).andExpect { status { isBadRequest() } }
     }
 
     @Test
@@ -208,11 +219,63 @@ class AuthIntegrationTest(
                 }
             }
             start.countDown()
-            val succeeded = results.map { it.get(10, TimeUnit.SECONDS) }.count { it != null }
+            val winners = results.mapNotNull { it.get(10, TimeUnit.SECONDS) }
 
-            assertThat(succeeded).isEqualTo(1)
+            assertThat(winners).hasSize(1)
+            // 진 요청 때문에 이긴 요청이 받은 새 토큰까지 무효가 되면 안 된다
+            assertThat(authService.refresh(winners.single().tokens.refreshToken)).isNotNull()
         } finally {
             pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `10초 안에 같은 토큰이 다시 오면 401만 주고 새 토큰은 살려둔다 (중복 요청)`() {
+        val guest = startGuest()
+        val renewed = jsonMapper.readTree(refresh(guest.refreshToken).andReturn().response.contentAsString)
+
+        clock.advance(Duration.ofSeconds(3))
+        refresh(guest.refreshToken).andExpect { status { isUnauthorized() } }
+
+        refresh(renewed.refreshToken).andExpect { status { isOk() } }
+    }
+
+    @Test
+    fun `만료된 access token을 헤더에 달고 refresh해도 된다`() {
+        val guest = startGuest()
+        clock.advance(Duration.ofHours(2))
+
+        mockMvc.post("/auth/refresh") {
+            header("Authorization", "Bearer ${guest.accessToken}")
+            contentType = MediaType.APPLICATION_JSON
+            content = """{"refreshToken": "${guest.refreshToken}"}"""
+        }.andExpect { status { isOk() } }
+
+        mockMvc.post("/auth/guest") { header("Authorization", "Bearer garbage") }.andExpect { status { isCreated() } }
+        mockMvc.get("/config/game") { header("Authorization", "Bearer ${guest.accessToken}") }.andExpect { status { isOk() } }
+    }
+
+    @Test
+    fun `actuator는 헬스 체크 말고는 로그인해도 막힌다`() {
+        val guest = startGuest()
+
+        mockMvc.get("/actuator") { header("Authorization", "Bearer ${guest.accessToken}") }.andExpect {
+            status { isForbidden() }
+            jsonPath("$.code") { value("FORBIDDEN") }
+        }
+        // 헬스 체크는 로그인 없이 닿는다 (테스트에는 Redis가 없어서 DOWN=503이 정상)
+        val healthStatus = mockMvc.get("/actuator/health").andReturn().response.status
+        assertThat(healthStatus).isNotIn(401, 403)
+    }
+
+    @Test
+    fun `닉네임이 겹쳐도 같은 트랜잭션에서 다른 닉네임으로 다시 넣을 수 있다`() {
+        val now = clock.instant()
+        val taken = "겹침" + UUID.randomUUID().toString().take(8)
+        transactions.execute {
+            assertThat(userRepository.insertGuestIfNicknameFree(UUID.randomUUID(), taken, now)).isNotNull()
+            assertThat(userRepository.insertGuestIfNicknameFree(UUID.randomUUID(), taken, now)).isNull()
+            assertThat(userRepository.insertGuestIfNicknameFree(UUID.randomUUID(), taken + "b", now)).isNotNull()
         }
     }
 

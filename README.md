@@ -89,7 +89,7 @@ curl -s -X POST http://localhost:8080/auth/guest              # 게스트 계정
 curl -s http://localhost:8080/me -H "Authorization: Bearer <위 응답의 accessToken>"
 ```
 
-로그인 없이 부를 수 있는 건 `/health`, `/config/game`, `/auth/guest`, `/auth/refresh`뿐이고, 나머지는 토큰이 필요해요 (`docs/contracts/auth.md`).
+로그인 없이 부를 수 있는 건 `/health`, `/actuator/health`, `/config/game`, `/auth/guest`, `/auth/refresh`뿐이고, 나머지는 토큰이 필요해요 (`docs/contracts/auth.md`).
 
 `bootRun`은 `local` 프로필로 실행되고 접속 정보는 `infra/.env.example` 기본값이에요. 서버가 `infra/.env`를 직접 읽지는 않으니, 값을 바꿨다면 같은 이름의 환경변수로 넘겨요 (UCRT64, 레포 루트):
 

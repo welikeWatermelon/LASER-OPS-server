@@ -13,11 +13,18 @@ import org.springframework.security.config.http.SessionCreationPolicy
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm
 import org.springframework.security.oauth2.jwt.JwtDecoder
 import org.springframework.security.oauth2.jwt.JwtEncoder
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator
+import org.springframework.security.oauth2.jwt.JwtIssuerValidator
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder
 import org.springframework.security.web.AuthenticationEntryPoint
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver
 import org.springframework.security.web.SecurityFilterChain
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher
+import jakarta.servlet.DispatcherType
+import jakarta.servlet.http.HttpServletResponse
 import tools.jackson.databind.json.JsonMapper
 import java.time.Clock
 import javax.crypto.SecretKey
@@ -29,7 +36,10 @@ import javax.crypto.spec.SecretKeySpec
  */
 @Configuration
 @EnableConfigurationProperties(AuthProperties::class)
-class SecurityConfig(private val properties: AuthProperties) {
+class SecurityConfig(
+    private val properties: AuthProperties,
+    private val jsonMapper: JsonMapper,
+) {
 
     private val secretKey: SecretKey = SecretKeySpec(properties.jwtSecret.toByteArray(), "HmacSHA256")
 
@@ -39,31 +49,64 @@ class SecurityConfig(private val properties: AuthProperties) {
             .csrf { it.disable() }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests {
+                it.dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 it.requestMatchers(*PUBLIC_PATHS).permitAll()
+                // 운영 정보(actuator)는 헬스 체크 말고는 로그인한 게스트에게도 막는다
+                it.requestMatchers("/actuator/**").denyAll()
                 it.anyRequest().authenticated()
             }
-            .oauth2ResourceServer { it.jwt { }.authenticationEntryPoint(unauthorized) }
-            .exceptionHandling { it.authenticationEntryPoint(unauthorized) }
+            .oauth2ResourceServer {
+                it.jwt { }
+                it.bearerTokenResolver(bearerTokenResolver())
+                it.authenticationEntryPoint(unauthorized)
+            }
+            .exceptionHandling {
+                it.authenticationEntryPoint(unauthorized)
+                it.accessDeniedHandler { _, response, _ ->
+                    writeError(response, HttpStatus.FORBIDDEN, ErrorResponse(code = "FORBIDDEN", message = "접근할 수 없습니다"))
+                }
+            }
         return http.build()
+    }
+
+    /**
+     * 공개 API에서는 Authorization 헤더를 읽지 않는다. 앱이 만료된 access token을 붙인 채
+     * /auth/refresh를 불러도 401이 나지 않게 하기 위해서다 (안 그러면 앱이 계정을 버린다).
+     */
+    private fun bearerTokenResolver(): BearerTokenResolver {
+        val default = DefaultBearerTokenResolver()
+        val publicMatchers = PUBLIC_PATHS.map { PathPatternRequestMatcher.pathPattern(it) }
+        return BearerTokenResolver { request ->
+            if (publicMatchers.any { it.matches(request) }) null else default.resolve(request)
+        }
     }
 
     /** 토큰이 없거나 잘못됐을 때도 다른 API와 같은 에러 모양({code, message})으로 401을 준다 */
     @Bean
-    fun unauthorizedEntryPoint(jsonMapper: JsonMapper) = AuthenticationEntryPoint { _, response, _ ->
-        response.status = HttpStatus.UNAUTHORIZED.value()
+    fun unauthorizedEntryPoint() = AuthenticationEntryPoint { _, response, _ ->
+        writeError(response, HttpStatus.UNAUTHORIZED, ErrorResponse(code = "UNAUTHORIZED", message = "로그인이 필요합니다"))
+    }
+
+    private fun writeError(response: HttpServletResponse, status: HttpStatus, body: ErrorResponse) {
+        response.status = status.value()
         response.contentType = MediaType.APPLICATION_JSON_VALUE
         response.characterEncoding = Charsets.UTF_8.name()
-        jsonMapper.writeValue(response.writer, ErrorResponse(code = "UNAUTHORIZED", message = "로그인이 필요합니다"))
+        jsonMapper.writeValue(response.writer, body)
     }
 
     @Bean
     fun jwtEncoder(): JwtEncoder = NimbusJwtEncoder(ImmutableSecret<SecurityContext>(secretKey))
 
-    /** 만료 검사도 주입된 Clock으로 한다 (테스트에서 시각을 고정할 수 있게) */
+    /** 만료 검사도 주입된 Clock으로 한다 (테스트에서 시각을 고정할 수 있게). 발급자(iss)도 확인한다 */
     @Bean
     fun jwtDecoder(clock: Clock): JwtDecoder =
         NimbusJwtDecoder.withSecretKey(secretKey).macAlgorithm(MacAlgorithm.HS256).build().apply {
-            setJwtValidator(JwtTimestampValidator().apply { setClock(clock) })
+            setJwtValidator(
+                DelegatingOAuth2TokenValidator(
+                    JwtTimestampValidator().apply { setClock(clock) },
+                    JwtIssuerValidator(TokenIssuer.ISSUER),
+                ),
+            )
         }
 
     companion object {
@@ -73,7 +116,6 @@ class SecurityConfig(private val properties: AuthProperties) {
             "/config/game",
             "/auth/guest",
             "/auth/refresh",
-            "/error",
         )
     }
 }

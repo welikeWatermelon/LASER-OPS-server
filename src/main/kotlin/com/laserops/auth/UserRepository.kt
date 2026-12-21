@@ -18,16 +18,22 @@ data class UserAccount(
 @Repository
 class UserRepository(private val jdbc: JdbcClient) {
 
-    /** 닉네임이 겹치면 DuplicateKeyException */
-    fun insertGuest(id: UUID, nickname: String, now: Instant): UserAccount {
-        jdbc.sql(
-            "insert into users (id, nickname, is_guest, created_at) values (:id, :nickname, true, :now)",
+    /**
+     * 닉네임이 겹치면 null. 예외 대신 on conflict를 쓰는 이유: PostgreSQL은 트랜잭션 안에서
+     * unique 위반이 나면 트랜잭션 전체가 실패 상태가 돼서, 같은 트랜잭션에서 다시 시도할 수 없다.
+     */
+    fun insertGuestIfNicknameFree(id: UUID, nickname: String, now: Instant): UserAccount? {
+        val inserted = jdbc.sql(
+            """
+            insert into users (id, nickname, is_guest, created_at) values (:id, :nickname, true, :now)
+            on conflict (nickname) do nothing
+            """.trimIndent(),
         )
             .param("id", id)
             .param("nickname", nickname)
             .param("now", now.atOffset(ZoneOffset.UTC))
             .update()
-        return UserAccount(id, nickname, isGuest = true, createdAt = now)
+        return if (inserted == 1) UserAccount(id, nickname, isGuest = true, createdAt = now) else null
     }
 
     /** 탈퇴하지 않은 계정 */

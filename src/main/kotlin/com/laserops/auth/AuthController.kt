@@ -3,6 +3,7 @@ package com.laserops.auth
 import com.laserops.common.ErrorResponse
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -26,7 +27,7 @@ data class AuthResponse(val user: UserResponse, val tokens: AuthTokens) {
     }
 }
 
-data class RefreshRequest(@field:NotBlank val refreshToken: String?)
+data class RefreshRequest(@field:NotBlank @field:Size(max = 128) val refreshToken: String?)
 
 /** 계약: docs/contracts/auth.md */
 @RestController
@@ -47,7 +48,8 @@ class AuthController(private val authService: AuthService) {
     @GetMapping("/me")
     fun me(@AuthenticationPrincipal jwt: Jwt): ResponseEntity<Any> {
         // 토큰은 유효한데 그사이 탈퇴한 계정이면 401로 다시 로그인하게 한다
-        val user = authService.findActiveUser(UUID.fromString(jwt.subject))
+        val userId = runCatching { UUID.fromString(jwt.subject) }.getOrNull()
+        val user = userId?.let(authService::findActiveUser)
             ?: return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(ErrorResponse(code = "UNAUTHORIZED", message = "로그인이 필요합니다"))
         return ResponseEntity.ok(UserResponse.of(user))
