@@ -32,4 +32,11 @@ data class EnemyStat(
     val hp: Int,
     /** 명중 판정 반지름(m) */
     val radiusM: Double,
-)
+    /** 랭킹 타임어택에서 처치 한 번의 기본 점수. 없으면 [DEFAULT_POINTS] (v1·v2 설정에는 없음) */
+    val points: Int = DEFAULT_POINTS,
+) {
+    companion object {
+        const val DEFAULT_POINTS = 100
+        const val MAX_POINTS = 100_000
+    }
+}

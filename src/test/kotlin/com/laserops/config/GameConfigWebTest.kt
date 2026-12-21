@@ -45,7 +45,7 @@ class GameConfigWebTest(@Autowired private val mockMvc: MockMvc) {
                       "version": 3,
                       "publishedAt": "2026-12-21T00:00:00Z",
                       "weapons": [{"code": "BASIC", "name": "기본", "damage": 100, "rpm": 300, "magazineSize": 30, "reloadMs": 1500}],
-                      "enemies": [{"code": "DUMMY", "name": "연습용 적", "hp": 100, "radiusM": 0.3}],
+                      "enemies": [{"code": "DUMMY", "name": "연습용 적", "hp": 100, "radiusM": 0.3, "points": 100}],
                       "stages": []
                     }
                     """,

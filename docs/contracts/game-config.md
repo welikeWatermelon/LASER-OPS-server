@@ -33,7 +33,7 @@ If-None-Match: "3"        (선택. 폰에 저장된 설정의 ETag)
     { "code": "BASIC", "name": "기본", "damage": 100, "rpm": 300, "magazineSize": 30, "reloadMs": 1500 }
   ],
   "enemies": [
-    { "code": "DUMMY", "name": "연습용 적", "hp": 100, "radiusM": 0.3 }
+    { "code": "DUMMY", "name": "연습용 적", "hp": 100, "radiusM": 0.3, "points": 100 }
   ],
   "stages": []
 }
@@ -49,10 +49,11 @@ If-None-Match: "3"        (선택. 폰에 저장된 설정의 ETag)
 | `weapons[].rpm` | int | 분당 발사 수. 앱과 서버 모두 이보다 빠른 발사는 무시한다 |
 | `weapons[].magazineSize` | int | 탄창 |
 | `weapons[].reloadMs` | int | 재장전 시간(ms) |
-| `enemies[].code` | string | 적 행동 코드 (모델·디자인은 별도) |
+| `enemies[].code` | string | 적 행동 코드 (모델·디자인은 별도). 영문 대문자·숫자·`_` 1~32자 (랭킹 처치 목록이 이 모양만 받는다) |
 | `enemies[].name` | string | 표시용 이름 |
 | `enemies[].hp` | int | 체력 |
 | `enemies[].radiusM` | number | 명중 판정 반지름(m). `game-events.md`의 각도 판정에 쓴다 |
+| `enemies[].points` | int | 랭킹 타임어택에서 처치 한 번의 기본 점수 (1 ~ 100,000). **없으면 100** (v1·v2 설정에는 없다). 콤보 계산은 `ranking.md` |
 | `stages` | array | 스토리 스테이지 정의 (아래 "스테이지"). v1은 빈 배열, v2부터 임시 챕터 1 |
 
 ## 스테이지 (SGL-02)

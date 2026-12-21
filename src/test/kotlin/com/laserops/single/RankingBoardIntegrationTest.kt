@@ -59,19 +59,20 @@ class RankingBoardIntegrationTest(
         )
     }
 
-    private fun insertRun(user: Guest, bestWave: Int, at: Instant, status: String = "VALID", weapon: String = "BASIC") {
+    /** 점수 [score]인 기록 (처치 목록은 조회와 상관없어 비워 둔다) */
+    private fun insertRun(user: Guest, score: Int, at: Instant, status: String = "VALID", weapon: String = "BASIC") {
         jdbc.sql(
             """
-            insert into ranking_runs (id, user_id, client_run_id, config_version, weapon_code, best_wave, score,
-                play_ms, shots, kills, wave_durations_ms, status, created_at)
-            values (:id, :userId, :runId, 1, :weapon, :wave, 0, 60000, 100, 50, '[]'::jsonb, :status, :at)
+            insert into ranking_runs (id, user_id, client_run_id, config_version, weapon_code, score,
+                shots, hits, kills, kill_events, status, created_at)
+            values (:id, :userId, :runId, 1, :weapon, :wave, 100, 50, 50, '[]'::jsonb, :status, :at)
             """.trimIndent(),
         )
             .param("id", UUID.randomUUID())
             .param("userId", user.id)
             .param("runId", UUID.randomUUID())
             .param("weapon", weapon)
-            .param("wave", bestWave)
+            .param("wave", score)
             .param("status", status)
             .param("at", at.atOffset(ZoneOffset.UTC))
             .update()
@@ -93,7 +94,7 @@ class RankingBoardIntegrationTest(
         val c = guest()
         insertRun(a, 10, LAST_MONTH)
         insertRun(a, 14, LAST_MONTH.plusSeconds(60), weapon = "RIFLE") // a의 최고
-        insertRun(b, 14, LAST_MONTH.plusSeconds(30)) // a보다 먼저 14 도달
+        insertRun(b, 14, LAST_MONTH.plusSeconds(30)) // a보다 먼저 같은 점수
         insertRun(c, 20, LAST_MONTH, status = "SUSPECT") // 의심 기록은 안 나온다
         insertRun(c, 5, LAST_MONTH)
 
@@ -104,11 +105,10 @@ class RankingBoardIntegrationTest(
         assertThat(entries.size()).isEqualTo(3)
         assertThat(entries.items().map { it["nickname"].asString() }).containsExactly(b.nickname, a.nickname, c.nickname)
         assertThat(entries.items().map { it["rank"].asInt() }).containsExactly(1, 2, 3)
-        assertThat(entries[1]["bestWave"].asInt()).isEqualTo(14)
+        assertThat(entries[1]["score"].asInt()).isEqualTo(14)
         assertThat(entries[1]["weaponCode"].asString()).isEqualTo("RIFLE")
         assertThat(entries.items().map { it["isMe"].asBoolean() }).containsExactly(false, true, false)
-        // 점수·사용자 id는 내려주지 않는다
-        assertThat(entries[0].has("score")).isFalse()
+        // 사용자 id는 내려주지 않는다
         assertThat(entries[0].has("userId")).isFalse()
     }
 
@@ -126,12 +126,12 @@ class RankingBoardIntegrationTest(
         assertThat(board["periodEnd"].asString()).isEqualTo("2027-03-14T15:00:00Z")
         val entries = board["entries"]
         assertThat(entries.items().map { it["nickname"].asString() }).containsExactly(b.nickname, a.nickname)
-        assertThat(entries[1]["bestWave"].asInt()).isEqualTo(3)
+        assertThat(entries[1]["score"].asInt()).isEqualTo(3)
 
         // 전체 랭킹에서는 지난주 30이 a의 최고
         val all = getJson("/ranking?period=ALL", a.token)["entries"]
         assertThat(all[0]["nickname"].asString()).isEqualTo(a.nickname)
-        assertThat(all[0]["bestWave"].asInt()).isEqualTo(30)
+        assertThat(all[0]["score"].asInt()).isEqualTo(30)
     }
 
     @Test
@@ -139,7 +139,7 @@ class RankingBoardIntegrationTest(
         repeat(52) { i -> insertRun(guest(), i + 1, LAST_MONTH) }
         val entries = getJson("/ranking", guest().token)["entries"]
         assertThat(entries.size()).isEqualTo(50)
-        assertThat(entries[0]["bestWave"].asInt()).isEqualTo(52)
+        assertThat(entries[0]["score"].asInt()).isEqualTo(52)
         assertThat(entries[49]["rank"].asInt()).isEqualTo(50)
     }
 
@@ -155,13 +155,13 @@ class RankingBoardIntegrationTest(
         val me = getJson("/ranking/me", a.token)
         assertThat(me["rank"].asInt()).isEqualTo(2)
         assertThat(me["totalPlayers"].asInt()).isEqualTo(2)
-        assertThat(me["bestWave"].asInt()).isEqualTo(9)
+        assertThat(me["score"].asInt()).isEqualTo(9)
         assertThat(me["weaponCode"].asString()).isEqualTo("BASIC")
 
         // 의심 기록만 있는 사람과 기록이 없는 사람은 순위가 없다
         val suspectOnly = getJson("/ranking/me", c.token)
         assertThat(suspectOnly["rank"].isNull).isTrue()
-        assertThat(suspectOnly["bestWave"].isNull).isTrue()
+        assertThat(suspectOnly["score"].isNull).isTrue()
         assertThat(suspectOnly["totalPlayers"].asInt()).isEqualTo(2)
 
         // 이번 주에는 아무도 기록이 없다

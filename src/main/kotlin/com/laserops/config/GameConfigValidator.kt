@@ -25,6 +25,9 @@ object GameConfigValidator {
             if (e.code.isBlank() || e.name.isBlank()) add("enemies[$i]: code·name이 비었음")
             if (e.hp <= 0) add("enemies[$i] ${e.code}: hp는 1 이상")
             if (!(e.radiusM > 0 && e.radiusM.isFinite())) add("enemies[$i] ${e.code}: radiusM은 0보다 큼")
+            // 랭킹 기록의 처치 목록이 이 모양만 받는다
+            if (!WEAPON_CODE.matches(e.code)) add("enemies[$i]: code는 영문 대문자·숫자·_ 1~32자")
+            if (e.points !in 1..EnemyStat.MAX_POINTS) add("enemies[$i] ${e.code}: points는 1 ~ ${EnemyStat.MAX_POINTS}")
         }
         duplicates(config.weapons.map { it.code }).forEach { add("weapons code 중복: $it") }
         duplicates(config.enemies.map { it.code }).forEach { add("enemies code 중복: $it") }

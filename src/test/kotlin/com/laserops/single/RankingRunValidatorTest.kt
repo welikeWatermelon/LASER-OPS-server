@@ -10,27 +10,27 @@ import java.time.Instant
 
 class RankingRunValidatorTest {
 
-    /** 기본 무기: 데미지 100, 300 RPM(0.2초에 한 발) / 약한 적 hp 100 → 한 발에 하나 */
+    /** 기본 무기: 데미지 100, 300 RPM(0.2초에 한 발) / 드론 hp 100(1발, 100점), 탱커 hp 300(3발, 300점) */
     private val config = GameConfig(
         version = 1,
         publishedAt = Instant.parse("2026-12-21T00:00:00Z"),
         weapons = listOf(WeaponStat("BASIC", "기본", damage = 100, rpm = 300, magazineSize = 30, reloadMs = 1500)),
         enemies = listOf(
             EnemyStat("DUMMY", "연습용 적", hp = 100, radiusM = 0.3),
-            EnemyStat("TANK", "탱커", hp = 300, radiusM = 0.5),
+            EnemyStat("TANK", "탱커", hp = 300, radiusM = 0.5, points = 300),
         ),
         stages = JsonNodeFactory.instance.arrayNode(),
     )
 
+    /** 5초 간격으로 드론 10마리 (콤보 없음) = 1000점 */
+    private val honestKills = (1..10).map { KillEvent(it * 5_000, "DUMMY") }
     private val honest = RankingRunSubmission(
         configVersion = 1,
         weaponCode = "BASIC",
-        bestWave = 3,
-        score = 1200,
-        playMs = 90_000,
-        shots = 120,
-        kills = 60,
-        waveDurationsMs = listOf(20_000, 25_000, 30_000),
+        score = 1000,
+        shots = 40,
+        hits = 12,
+        kills = honestKills,
     )
 
     private fun reasons(run: RankingRunSubmission, cfg: GameConfig? = config) = RankingRunValidator.suspectReasons(run, cfg)
@@ -41,68 +41,64 @@ class RankingRunValidatorTest {
     }
 
     @Test
-    fun `웨이브를 하나도 못 깬 기록도 정상`() {
-        assertThat(reasons(honest.copy(bestWave = 0, waveDurationsMs = emptyList(), kills = 3, shots = 10))).isEmpty()
+    fun `하나도 못 잡은 기록도 정상`() {
+        assertThat(reasons(honest.copy(score = 0, shots = 30, hits = 0, kills = emptyList()))).isEmpty()
     }
 
     @Test
-    fun `연사 속도로 불가능한 발사 수`() {
-        // 90초 동안 300 RPM이면 최대 450 + 1발
-        assertThat(reasons(honest.copy(shots = 451))).isEmpty()
-        assertThat(reasons(honest.copy(shots = 452))).containsExactly("FIRE_RATE_EXCEEDED")
+    fun `콤보 점수 - 3초 안에 이어 잡으면 10퍼센트씩, 최대 2배`() {
+        val chain = (0 until 15).map { KillEvent(1_000 + it * 1_000, "DUMMY") }
+        // 콤보 1~11: 100,110,...,200 / 12~15: 200씩
+        val expected = (0..10).sumOf { 100 + 10 * it } + 4 * 200
+        assertThat(TimeAttack.score(chain, config.enemies)).isEqualTo(expected.toLong())
+        // 3초 넘게 쉬면 다시 1부터. 정확히 3초는 이어진다
+        val broken = listOf(KillEvent(0, "DUMMY"), KillEvent(3_000, "DUMMY"), KillEvent(6_001, "TANK"))
+        assertThat(TimeAttack.score(broken, config.enemies)).isEqualTo(100L + 110 + 300)
     }
 
     @Test
-    fun `쏜 것보다 많이 처치`() {
-        assertThat(reasons(honest.copy(kills = 121))).containsExactly("KILLS_EXCEED_SHOTS")
+    fun `점수가 처치 목록과 다르면 의심`() {
+        assertThat(reasons(honest.copy(score = 99_999))).containsExactly("SCORE_MISMATCH")
     }
 
     @Test
-    fun `처치에 필요한 발 수는 가장 약한 적 기준이다`() {
-        val weakGun = config.copy(weapons = listOf(config.weapons[0].copy(damage = 40))) // hp 100 → 3발
-        assertThat(reasons(honest.copy(kills = 40), weakGun)).isEmpty() // 40 × 3 = 120발
-        assertThat(reasons(honest.copy(kills = 41), weakGun)).containsExactly("KILLS_EXCEED_SHOTS")
+    fun `60초 동안 연사 속도로 쏠 수 있는 수를 넘음`() {
+        // 300 RPM × 60초 = 300발 + 1
+        assertThat(reasons(honest.copy(shots = 301))).isEmpty()
+        assertThat(reasons(honest.copy(shots = 302))).contains("FIRE_RATE_EXCEEDED")
     }
 
     @Test
-    fun `3초보다 빨리 깬 웨이브`() {
-        assertThat(reasons(honest.copy(waveDurationsMs = listOf(20_000, 2_999, 30_000)))).containsExactly("WAVE_TOO_FAST")
+    fun `명중이 발사보다 많음`() {
+        assertThat(reasons(honest.copy(hits = 41))).contains("HITS_EXCEED_SHOTS")
     }
 
     @Test
-    fun `웨이브 시간 합이 전체 플레이 시간보다 김`() {
-        assertThat(reasons(honest.copy(playMs = 70_000, shots = 100))).containsExactly("WAVE_TIME_EXCEEDS_PLAY_TIME")
+    fun `처치에 필요한 명중 수보다 명중이 적음`() {
+        val tanks = listOf(KillEvent(10_000, "TANK"), KillEvent(20_000, "TANK"))
+        val run = honest.copy(kills = tanks, score = 600, hits = 5)
+        assertThat(reasons(run)).containsExactly("KILLS_EXCEED_HITS")
+        assertThat(reasons(run.copy(hits = 6))).isEmpty()
     }
 
     @Test
-    fun `모르는 설정 버전이나 무기`() {
+    fun `그 시각까지 쏠 수 없는 속도로 잡음`() {
+        // 1초에 최대 5발 + 1 → 1초 안에 드론 7마리는 불가능
+        val fast = (0 until 7).map { KillEvent(1_000, "DUMMY") }
+        val run = honest.copy(kills = fast, score = TimeAttack.score(fast, config.enemies)!!.toInt(), hits = 7)
+        assertThat(reasons(run)).containsExactly("KILL_PACE_EXCEEDED")
+        assertThat(reasons(run.copy(kills = fast.drop(1), score = TimeAttack.score(fast.drop(1), config.enemies)!!.toInt()))).isEmpty()
+    }
+
+    @Test
+    fun `모르는 설정·무기·적`() {
         assertThat(reasons(honest, cfg = null)).containsExactly("UNKNOWN_CONFIG_VERSION")
-        assertThat(reasons(honest.copy(weaponCode = "RAILGUN"))).containsExactly("UNKNOWN_WEAPON")
+        assertThat(reasons(honest.copy(weaponCode = "LASER"))).containsExactly("UNKNOWN_WEAPON")
+        assertThat(reasons(honest.copy(kills = listOf(KillEvent(1_000, "GHOST")), score = 100))).containsExactly("UNKNOWN_ENEMY")
     }
 
     @Test
-    fun `여러 규칙을 어기면 사유가 모두 남는다`() {
-        val cheat = honest.copy(shots = 10_000, kills = 20_000, waveDurationsMs = listOf(100, 100, 100))
-        assertThat(reasons(cheat)).containsExactlyInAnyOrder("WAVE_TOO_FAST", "FIRE_RATE_EXCEEDED", "KILLS_EXCEED_SHOTS")
-    }
-
-    @Test
-    fun `웨이브를 깼는데 처치가 웨이브 수보다 적으면 의심`() {
-        // 쏘지도 죽이지도 않고 웨이브 7200개를 깼다는 기록
-        val forged = honest.copy(
-            bestWave = 7200,
-            waveDurationsMs = List(7200) { 3_000L },
-            playMs = 21_600_000,
-            shots = 0,
-            kills = 0,
-        )
-        assertThat(reasons(forged)).contains("KILLS_BELOW_WAVES")
-        assertThat(reasons(honest.copy(kills = 3, shots = 10))).doesNotContain("KILLS_BELOW_WAVES")
-    }
-
-    @Test
-    fun `웨이브 시간 합이 Long을 넘어도 음수로 돌아가지 않는다`() {
-        val overflow = honest.copy(waveDurationsMs = listOf(Long.MAX_VALUE, Long.MAX_VALUE, 3_000))
-        assertThat(reasons(overflow)).contains("WAVE_TIME_EXCEEDS_PLAY_TIME")
+    fun `점수가 없는 옛 설정은 적마다 100점`() {
+        assertThat(EnemyStat("X", "x", hp = 1, radiusM = 0.1).points).isEqualTo(EnemyStat.DEFAULT_POINTS)
     }
 }

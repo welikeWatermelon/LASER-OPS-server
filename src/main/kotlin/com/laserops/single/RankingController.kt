@@ -22,36 +22,38 @@ import org.springframework.web.bind.annotation.RestController
 import java.util.UUID
 
 /** 계약: docs/contracts/ranking.md. 범위를 벗어난 값은 기록 검사 전에 400 */
+data class KillEventRequest(
+    @field:NotNull @field:Min(0) @field:Max(TimeAttack.TIME_LIMIT_MS.toLong()) val atMs: Int?,
+    @field:NotBlank @field:Pattern(regexp = "^[A-Z0-9_]{1,32}$") val enemyCode: String?,
+)
+
 data class RankingRunRequest(
     @field:NotNull val runId: UUID?,
     @field:NotNull @field:Min(0) val configVersion: Int?,
     @field:NotBlank @field:Pattern(regexp = "^[A-Z0-9_]{1,32}$") val weaponCode: String?,
-    @field:NotNull @field:Min(0) @field:Max(MAX_WAVES.toLong()) val bestWave: Int?,
-    @field:NotNull @field:Min(0) val score: Int?,
-    @field:NotNull @field:Min(1) @field:Max(MAX_PLAY_MS) val playMs: Long?,
-    @field:NotNull @field:Min(0) @field:Max(1_000_000) val shots: Int?,
-    @field:NotNull @field:Min(0) @field:Max(1_000_000) val kills: Int?,
-    @field:NotNull @field:Size(max = MAX_WAVES) val waveDurationsMs: List<@NotNull @Min(0) @Max(MAX_PLAY_MS) Long>?,
+    @field:NotNull @field:Min(0) @field:Max(MAX_SCORE) val score: Int?,
+    @field:NotNull @field:Min(0) @field:Max(MAX_SHOTS) val shots: Int?,
+    @field:NotNull @field:Min(0) @field:Max(MAX_SHOTS) val hits: Int?,
+    @field:NotNull @field:Size(max = MAX_KILLS) val kills: List<@NotNull @Valid KillEventRequest>?,
 ) {
-    @get:AssertTrue(message = "waveDurationsMs 길이는 bestWave와 같아야 합니다")
-    val isWaveCountMatching: Boolean
-        get() = waveDurationsMs == null || bestWave == null || waveDurationsMs.size == bestWave
+    @get:AssertTrue(message = "kills는 atMs 순서여야 합니다")
+    val isKillOrderValid: Boolean
+        get() = kills == null || kills.zipWithNext().all { (a, b) -> a.atMs == null || b.atMs == null || a.atMs <= b.atMs }
 
     fun toSubmission() = RankingRunSubmission(
         configVersion = configVersion!!,
         weaponCode = weaponCode!!,
-        bestWave = bestWave!!,
         score = score!!,
-        playMs = playMs!!,
         shots = shots!!,
-        kills = kills!!,
-        waveDurationsMs = waveDurationsMs!!,
+        hits = hits!!,
+        kills = kills!!.map { KillEvent(it.atMs!!, it.enemyCode!!) },
     )
 
     companion object {
-        const val MAX_WAVES = 10_000
-        /** 한 판에 6시간을 넘기는 기록은 받지 않는다 */
-        const val MAX_PLAY_MS = 6L * 60 * 60 * 1000
+        /** 60초 동안 이보다 많이 쏘거나 잡을 수는 없다 (모양 검사용 상한. 실제 검사는 무기 연사 속도로) */
+        const val MAX_SHOTS = 100_000L
+        const val MAX_KILLS = 10_000
+        const val MAX_SCORE = 100_000_000L
     }
 }
 
@@ -59,7 +61,7 @@ data class RankingRunRequest(
  * VALID/SUSPECT는 돌려주지 않는다. 알려주면 runId만 바꿔가며 검사 기준선을 찾아낼 수 있다.
  * 앱은 어느 쪽이든 결과 화면을 똑같이 보여준다.
  */
-data class RankingRunResponse(val runId: UUID, val bestWave: Int, val score: Int)
+data class RankingRunResponse(val runId: UUID, val score: Int, val kills: Int)
 
 @RestController
 class RankingController(
@@ -73,7 +75,7 @@ class RankingController(
         val userId = activeUserId(jwt) ?: return unauthorized()
 
         val result = rankingService.submit(userId, request.runId!!, request.toSubmission())
-        val body = result.run.let { RankingRunResponse(it.clientRunId, it.bestWave, it.score) }
+        val body = result.run.let { RankingRunResponse(it.clientRunId, it.score, it.kills) }
         return ResponseEntity.status(if (result.created) HttpStatus.CREATED else HttpStatus.OK).body(body)
     }
 

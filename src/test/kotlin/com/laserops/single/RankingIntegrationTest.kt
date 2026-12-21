@@ -33,12 +33,11 @@ class RankingIntegrationTest(
             "runId" to runId.toString(),
             "configVersion" to 1,
             "weaponCode" to "BASIC",
-            "bestWave" to 3,
-            "score" to 1200,
-            "playMs" to 90_000,
-            "shots" to 120,
-            "kills" to 60,
-            "waveDurationsMs" to listOf(20_000, 25_000, 30_000),
+            // 5초 간격으로 드론 10마리 (콤보 없음, 100점씩)
+            "score" to 1000,
+            "shots" to 40,
+            "hits" to 12,
+            "kills" to (1..10).map { mapOf("atMs" to it * 5_000, "enemyCode" to "DUMMY") },
         ) + overrides
 
     private fun submit(token: String?, body: Map<String, Any?>): ResultActionsDsl = mockMvc.post("/ranking/runs") {
@@ -60,7 +59,8 @@ class RankingIntegrationTest(
             status { isCreated() }
             jsonPath("$.runId") { value(runId.toString()) }
             jsonPath("$.status") { doesNotExist() }
-            jsonPath("$.bestWave") { value(3) }
+            jsonPath("$.score") { value(1000) }
+            jsonPath("$.kills") { value(10) }
         }
         assertThat(storedStatus(runId)).isEqualTo("VALID")
     }
@@ -103,10 +103,10 @@ class RankingIntegrationTest(
         submit(token, run(runId)).andExpect { status { isCreated() } }
 
         // 오프라인 재전송. 내용이 달라도 처음 결과를 그대로 준다
-        submit(token, run(runId, mapOf("bestWave" to 0, "waveDurationsMs" to emptyList<Int>()))).andExpect {
+        submit(token, run(runId, mapOf("score" to 0, "kills" to emptyList<Any>()))).andExpect {
             status { isOk() }
             jsonPath("$.status") { doesNotExist() }
-            jsonPath("$.bestWave") { value(3) }
+            jsonPath("$.score") { value(1000) }
         }
 
         val count = jdbc.sql("select count(*) from ranking_runs where client_run_id = :id")
@@ -126,19 +126,20 @@ class RankingIntegrationTest(
     @Test
     fun `모양이 틀린 기록은 400`() {
         val token = guestToken()
-        submit(token, run(overrides = mapOf("waveDurationsMs" to listOf(20_000)))).andExpect {
+        // 처치는 시각 순서여야 한다
+        submit(token, run(overrides = mapOf("kills" to listOf(mapOf("atMs" to 2_000, "enemyCode" to "DUMMY"), mapOf("atMs" to 1_000, "enemyCode" to "DUMMY"))))).andExpect {
             status { isBadRequest() }
             jsonPath("$.code") { value("BAD_REQUEST") }
         }
         submit(token, run(overrides = mapOf("shots" to -1))).andExpect { status { isBadRequest() } }
         submit(token, run(overrides = mapOf("runId" to null))).andExpect { status { isBadRequest() } }
         submit(token, run(overrides = mapOf("runId" to "not-a-uuid"))).andExpect { status { isBadRequest() } }
-        submit(token, run(overrides = mapOf("playMs" to 0))).andExpect { status { isBadRequest() } }
-        // 웨이브 시간 하나하나도 범위가 있다 (아주 큰 값끼리 더해 합계 검사를 피하는 것 방지)
-        submit(token, run(overrides = mapOf("waveDurationsMs" to listOf(Long.MAX_VALUE, Long.MAX_VALUE, 3_000)))).andExpect {
-            status { isBadRequest() }
-        }
-        submit(token, run(overrides = mapOf("waveDurationsMs" to listOf(20_000, -1, 20_000)))).andExpect { status { isBadRequest() } }
+        submit(token, run(overrides = mapOf("hits" to null))).andExpect { status { isBadRequest() } }
+        // 처치 시각은 0 ~ 60초, 적 코드는 정해진 모양
+        submit(token, run(overrides = mapOf("kills" to listOf(mapOf("atMs" to 60_001, "enemyCode" to "DUMMY"))))).andExpect { status { isBadRequest() } }
+        submit(token, run(overrides = mapOf("kills" to listOf(mapOf("atMs" to -1, "enemyCode" to "DUMMY"))))).andExpect { status { isBadRequest() } }
+        submit(token, run(overrides = mapOf("kills" to listOf(mapOf("atMs" to 1_000, "enemyCode" to "dummy"))))).andExpect { status { isBadRequest() } }
+        submit(token, run(overrides = mapOf("kills" to listOf(mapOf("atMs" to 1_000))))).andExpect { status { isBadRequest() } }
         // 코드에 허용하지 않는 글자 (NUL은 DB 저장에서 500이 났었다)
         submit(token, run(overrides = mapOf("weaponCode" to "BA\u0000SIC"))).andExpect { status { isBadRequest() } }
         submit(token, run(overrides = mapOf("weaponCode" to "basic"))).andExpect { status { isBadRequest() } }

@@ -12,8 +12,8 @@ enum class RankingRunStatus { VALID, SUSPECT }
 data class StoredRankingRun(
     val clientRunId: UUID,
     val status: RankingRunStatus,
-    val bestWave: Int,
     val score: Int,
+    val kills: Int,
 )
 
 @Repository
@@ -34,11 +34,11 @@ class RankingRunRepository(
         jdbc.sql(
             """
             insert into ranking_runs (
-                id, user_id, client_run_id, config_version, weapon_code, best_wave, score,
-                play_ms, shots, kills, wave_durations_ms, status, suspect_reasons, created_at
+                id, user_id, client_run_id, config_version, weapon_code, score,
+                shots, hits, kills, kill_events, status, suspect_reasons, created_at
             ) values (
-                :id, :userId, :clientRunId, :configVersion, :weaponCode, :bestWave, :score,
-                :playMs, :shots, :kills, :waveDurations::jsonb, :status, :reasons::jsonb, :now
+                :id, :userId, :clientRunId, :configVersion, :weaponCode, :score,
+                :shots, :hits, :kills, :killEvents::jsonb, :status, :reasons::jsonb, :now
             )
             on conflict (user_id, client_run_id) do nothing
             """.trimIndent(),
@@ -48,12 +48,11 @@ class RankingRunRepository(
             .param("clientRunId", clientRunId)
             .param("configVersion", run.configVersion)
             .param("weaponCode", run.weaponCode)
-            .param("bestWave", run.bestWave)
             .param("score", run.score)
-            .param("playMs", run.playMs)
             .param("shots", run.shots)
-            .param("kills", run.kills)
-            .param("waveDurations", jsonMapper.writeValueAsString(run.waveDurationsMs))
+            .param("hits", run.hits)
+            .param("kills", run.kills.size)
+            .param("killEvents", jsonMapper.writeValueAsString(run.kills))
             .param("status", status.name)
             .param("reasons", jsonMapper.writeValueAsString(suspectReasons))
             .param("now", now.atOffset(ZoneOffset.UTC))
@@ -62,7 +61,7 @@ class RankingRunRepository(
     fun find(userId: UUID, clientRunId: UUID): StoredRankingRun? =
         jdbc.sql(
             """
-            select client_run_id, status, best_wave, score
+            select client_run_id, status, score, kills
             from ranking_runs where user_id = :userId and client_run_id = :clientRunId
             """.trimIndent(),
         )
@@ -72,8 +71,8 @@ class RankingRunRepository(
                 StoredRankingRun(
                     clientRunId = rs.getObject("client_run_id", UUID::class.java),
                     status = RankingRunStatus.valueOf(rs.getString("status")),
-                    bestWave = rs.getInt("best_wave"),
                     score = rs.getInt("score"),
+                    kills = rs.getInt("kills"),
                 )
             }
             .list()
