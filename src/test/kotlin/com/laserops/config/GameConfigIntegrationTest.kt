@@ -45,6 +45,9 @@ class GameConfigIntegrationTest(
 
     companion object {
         private val NOW: Instant = Instant.parse("2027-01-01T00:00:00Z")
+        private const val VALID_WEAPONS =
+            "[{\"code\":\"BASIC\",\"name\":\"기본\",\"damage\":100,\"rpm\":300,\"magazineSize\":30,\"reloadMs\":1500}]"
+        private const val VALID_ENEMIES = "[{\"code\":\"DUMMY\",\"name\":\"적\",\"hp\":100,\"radiusM\":0.3}]"
 
         private val postgres: EmbeddedPostgres = EmbeddedPostgres.start()
 
@@ -65,9 +68,11 @@ class GameConfigIntegrationTest(
         jdbc.sql(
             """
             insert into game_configs (version, weapons, enemies, published_at)
-            values (:version, '[]'::jsonb, '[]'::jsonb, :publishedAt)
+            values (:version, :weapons::jsonb, :enemies::jsonb, :publishedAt)
             """.trimIndent(),
         )
+            .param("weapons", VALID_WEAPONS)
+            .param("enemies", VALID_ENEMIES)
             .param("version", version)
             .param("publishedAt", publishedAt?.atOffset(ZoneOffset.UTC))
             .update()
@@ -106,6 +111,23 @@ class GameConfigIntegrationTest(
         }.exceptionOrNull()
 
         assertThat(error).isNotNull()
+    }
+
+    @Test
+    fun `값 규칙을 어긴 버전은 건너뛰고 그 아래 올바른 버전을 준다`() {
+        val weaponWithZeroDamage =
+            "[{\"code\":\"BASIC\",\"name\":\"기본\",\"damage\":0,\"rpm\":300,\"magazineSize\":30,\"reloadMs\":1500}]"
+        val enemy = VALID_ENEMIES
+        jdbc.sql(
+            "insert into game_configs (version, weapons, enemies, published_at) values (2, :w::jsonb, :e::jsonb, :p)",
+        ).param("w", weaponWithZeroDamage).param("e", enemy).param("p", NOW.minusSeconds(60).atOffset(ZoneOffset.UTC)).update()
+        // 필드가 빠진 버전 (reloadMs 없음)
+        jdbc.sql(
+            "insert into game_configs (version, weapons, enemies, published_at) values (3, :w::jsonb, :e::jsonb, :p)",
+        ).param("w", "[{\"code\":\"BASIC\",\"name\":\"기본\",\"damage\":100,\"rpm\":300,\"magazineSize\":30}]")
+            .param("e", enemy).param("p", NOW.minusSeconds(30).atOffset(ZoneOffset.UTC)).update()
+
+        assertThat(repository.findLatestPublished(NOW)?.version).isEqualTo(1)
     }
 
     @Test
