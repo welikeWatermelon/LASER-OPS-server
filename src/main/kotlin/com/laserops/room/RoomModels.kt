@@ -12,6 +12,24 @@ enum class RoomState { WAITING }
 
 data class RoomPlayer(val userId: UUID, val nickname: String, val joinedAtMs: Long)
 
+/** 1:1 대결 규칙 (DUEL-02). 방장만 바꿀 수 있고, 시작 전까지만 바꿀 수 있다 */
+data class DuelSettings(
+    /** 내기 내용 (예: 설거지 일주일). 비어 있으면 내기 없음 */
+    val wager: String = "",
+    /** 몇 판 중 과반을 먼저 이기면 승리. 3이면 3판 2선승 */
+    val bestOf: Int = 3,
+    /** 한 판 제한 시간(초) */
+    val roundSeconds: Int = 90,
+    /** 켜면 해금한 무기와 상관없이 둘 다 같은 스탯으로 싸운다 */
+    val evenFooting: Boolean = false,
+) {
+    companion object {
+        const val MAX_WAGER_LENGTH = 40
+        val BEST_OF_OPTIONS = setOf(1, 3, 5)
+        val ROUND_SECONDS_OPTIONS = setOf(60, 90, 120)
+    }
+}
+
 data class Room(
     val code: String,
     val mode: RoomMode,
@@ -20,8 +38,12 @@ data class Room(
     val maxPlayers: Int,
     /** 들어온 순서. 방장이 맨 앞 */
     val players: List<RoomPlayer>,
+    val settings: DuelSettings,
     val expiresAt: Instant,
 )
+
+/** 설정 바꾸기 결과 */
+enum class UpdateOutcome { UPDATED, NOT_FOUND, NOT_HOST, NOT_WAITING }
 
 /** 입장 결과 */
 enum class JoinOutcome { JOINED, ALREADY_IN, NOT_FOUND, FULL, NOT_WAITING, IN_OTHER_ROOM }

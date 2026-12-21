@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 방 상태는 Redis에 둔다 (docs/spec.md 데이터 모델 Redis).
- * - room:{code}          해시: mode, host, maxPlayers, state, createdAt
+ * - room:{code}          해시: mode, host, maxPlayers, state, createdAt, 대결 규칙(wager, bestOf, roundSeconds, evenFooting)
  * - room:{code}:players  해시: userId → {"nickname","joinedAtMs"}
  * - user:{userId}:room   문자열: 그 사용자가 지금 들어가 있는 방 코드 (방장이든 손님이든 한 방만)
  *
@@ -43,6 +43,20 @@ class RoomRepository(
             playerJson(host),
             code,
         ) == 1L
+
+    /** 방장만, 대기 중에만 바꾼다 */
+    fun updateSettings(code: String, hostId: UUID, settings: DuelSettings): UpdateOutcome =
+        UpdateOutcome.valueOf(
+            redis.execute(
+                UPDATE_SETTINGS,
+                listOf(roomKey(code)),
+                hostId.toString(),
+                settings.wager,
+                settings.bestOf.toString(),
+                settings.roundSeconds.toString(),
+                settings.evenFooting.toString(),
+            ),
+        )
 
     fun join(code: String, player: RoomPlayer, ttlSeconds: Long): JoinOutcome =
         JoinOutcome.valueOf(
@@ -81,6 +95,12 @@ class RoomRepository(
             hostId = hostId,
             maxPlayers = room.getValue("maxPlayers").toInt(),
             players = players.sortedWith(compareBy<RoomPlayer> { it.userId != hostId }.thenBy { it.joinedAtMs }),
+            settings = DuelSettings(
+                wager = room["wager"] ?: DEFAULT_SETTINGS.wager,
+                bestOf = room["bestOf"]?.toInt() ?: DEFAULT_SETTINGS.bestOf,
+                roundSeconds = room["roundSeconds"]?.toInt() ?: DEFAULT_SETTINGS.roundSeconds,
+                evenFooting = room["evenFooting"]?.toBoolean() ?: DEFAULT_SETTINGS.evenFooting,
+            ),
             expiresAt = now.plusMillis(ttlMs),
         )
     }
@@ -89,6 +109,8 @@ class RoomRepository(
         jsonMapper.writeValueAsString(PlayerValue(player.nickname, player.joinedAtMs))
 
     private companion object {
+        val DEFAULT_SETTINGS = DuelSettings()
+
         fun roomKey(code: String) = "room:$code"
         fun playersKey(code: String) = "room:$code:players"
         fun userRoomKey(userId: UUID) = "user:$userId:room"
@@ -149,6 +171,17 @@ class RoomRepository(
                 redis.call('SET', 'user:' .. member .. ':room', ARGV[4], 'EX', ARGV[3])
             end
             return 'JOINED'
+            """.trimIndent(),
+            String::class.java,
+        )
+
+        val UPDATE_SETTINGS: RedisScript<String> = RedisScript.of(
+            """
+            if redis.call('EXISTS', KEYS[1]) == 0 then return 'NOT_FOUND' end
+            if redis.call('HGET', KEYS[1], 'host') ~= ARGV[1] then return 'NOT_HOST' end
+            if redis.call('HGET', KEYS[1], 'state') ~= 'WAITING' then return 'NOT_WAITING' end
+            redis.call('HSET', KEYS[1], 'wager', ARGV[2], 'bestOf', ARGV[3], 'roundSeconds', ARGV[4], 'evenFooting', ARGV[5])
+            return 'UPDATED'
             """.trimIndent(),
             String::class.java,
         )

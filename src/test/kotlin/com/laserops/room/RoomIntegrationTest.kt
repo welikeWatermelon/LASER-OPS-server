@@ -10,6 +10,7 @@ import org.springframework.data.redis.core.StringRedisTemplate
 import org.springframework.http.MediaType
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
+import org.springframework.test.web.servlet.patch
 import org.springframework.test.web.servlet.post
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
@@ -47,7 +48,11 @@ class RoomIntegrationTest(
                 content = body
             }
         }
-        val response = (if (method == "GET") mockMvc.get(path, dsl = builder) else mockMvc.post(path, dsl = builder))
+        val response = when (method) {
+            "GET" -> mockMvc.get(path, dsl = builder)
+            "PATCH" -> mockMvc.patch(path, dsl = builder)
+            else -> mockMvc.post(path, dsl = builder)
+        }
             .andReturn().response
         val text = response.contentAsString
         return response.status to (if (text.isBlank()) null else jsonMapper.readTree(text))
@@ -252,5 +257,62 @@ class RoomIntegrationTest(
         assertThat(call("POST", "/rooms", token, """{}""").first).isEqualTo(400)
         assertThat(call("POST", "/rooms", null, """{"mode":"DUEL"}""").first).isEqualTo(401)
         assertThat(call("GET", "/rooms/1234", null).first).isEqualTo(401)
+    }
+
+    @Test
+    fun `새 방의 대결 규칙은 기본값 (내기 없음, 3판 2선승, 90초, 스탯 통일 끔)`() {
+        val settings = createDuel(guest())["settings"]
+        assertThat(settings["wager"].asString()).isEmpty()
+        assertThat(settings["bestOf"].asInt()).isEqualTo(3)
+        assertThat(settings["roundSeconds"].asInt()).isEqualTo(90)
+        assertThat(settings["evenFooting"].asBoolean()).isFalse()
+    }
+
+    @Test
+    fun `방장은 보낸 항목만 바꾸고, 들어온 사람도 바뀐 규칙을 본다`() {
+        val host = guest()
+        val code = createDuel(host)["code"].asString()
+        val friend = guest()
+        call("POST", "/rooms/$code/join", friend.token)
+
+        val (status, room) = call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"  설거지\n일주일  ","evenFooting":true}""")
+        assertThat(status).isEqualTo(200)
+        assertThat(room!!["settings"]["wager"].asString()).isEqualTo("설거지 일주일")
+        assertThat(room["settings"]["evenFooting"].asBoolean()).isTrue()
+        assertThat(room["settings"]["bestOf"].asInt()).isEqualTo(3)
+
+        call("PATCH", "/rooms/$code/settings", host.token, """{"bestOf":5,"roundSeconds":60}""")
+        val seen = call("GET", "/rooms/$code", friend.token).second!!["settings"]
+        assertThat(seen["wager"].asString()).isEqualTo("설거지 일주일")
+        assertThat(seen["bestOf"].asInt()).isEqualTo(5)
+        assertThat(seen["roundSeconds"].asInt()).isEqualTo(60)
+        assertThat(seen["evenFooting"].asBoolean()).isTrue()
+
+        // 빈 문자열로 내기를 지운다
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":""}""").second!!["settings"]["wager"].asString()).isEmpty()
+    }
+
+    @Test
+    fun `방장이 아니면 403, 허용 밖 값은 400, 없는 방은 404`() {
+        val host = guest()
+        val code = createDuel(host)["code"].asString()
+        val friend = guest()
+        call("POST", "/rooms/$code/join", friend.token)
+
+        val (forbidden, body) = call("PATCH", "/rooms/$code/settings", friend.token, """{"wager":"내가 정함"}""")
+        assertThat(forbidden).isEqualTo(403)
+        assertThat(body!!["code"].asString()).isEqualTo("NOT_HOST")
+
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"bestOf":2}""").first).isEqualTo(400)
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"roundSeconds":30}""").first).isEqualTo(400)
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"${"가".repeat(41)}"}""").first).isEqualTo(400)
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"${"가".repeat(40)}"}""").first).isEqualTo(200)
+        // 이모지도 한 글자로 센다
+        assertThat(call("PATCH", "/rooms/$code/settings", host.token, """{"wager":"${"🍽".repeat(40)}"}""").first).isEqualTo(200)
+        // 바뀌지 않았는지
+        assertThat(call("GET", "/rooms/$code", host.token).second!!["settings"]["bestOf"].asInt()).isEqualTo(3)
+
+        assertThat(call("PATCH", "/rooms/abcd/settings", host.token, "{}").first).isEqualTo(404)
+        assertThat(call("PATCH", "/rooms/$code/settings", null, "{}").first).isEqualTo(401)
     }
 }

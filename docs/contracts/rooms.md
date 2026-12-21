@@ -1,11 +1,11 @@
-# 계약: 방 만들기·코드 입장 (DUEL-01)
+# 계약: 방 만들기·코드 입장·대결 규칙 (DUEL-01, DUEL-02)
 
 1:1 대결방을 만들고, 상대가 4자리 코드나 QR로 들어온다. 방 상태는 서버 Redis에 있고 대기 중에만 산다.
 
 - 관련: `docs/spec.md` DUEL-01, 데이터 모델 Redis(`room:{code}` …), 실시간 프로토콜 / `docs/screens.md` 17 1:1 대결방, 12 멀티 입장
 - **기준본은 서버 레포(LASER-OPS-server)의 이 파일이다.** 앱 레포의 `docs/contracts/`는 복사본
 - 모든 요청에 `Authorization: Bearer <access token>` 필요 (`auth.md`)
-- 이번 범위: 만들기, 코드 확인, 자리 잡기, 나가기. 내기·규칙 설정(DUEL-02), 준비·시작과 실시간 상태(WebSocket, DUEL-04)는 다음 작업
+- 범위: 만들기, 코드 확인, 자리 잡기, 나가기, 대결 규칙 바꾸기. 준비·시작과 실시간 상태(WebSocket)는 DUEL-04
 
 ## 방 모양 (RoomView)
 
@@ -21,6 +21,7 @@
     { "nickname": "게스트10829494", "isHost": true, "isMe": true },
     { "nickname": "게스트48291307", "isHost": false, "isMe": false }
   ],
+  "settings": { "wager": "설거지 일주일", "bestOf": 3, "roundSeconds": 90, "evenFooting": false },
   "joinUrl": "laserops://join/4821",
   "expiresAt": "2026-12-21T13:30:00Z"
 }
@@ -32,6 +33,7 @@
 | `mode` | 지금은 `DUEL`만 |
 | `state` | 지금은 `WAITING`만. 시작·종료는 DUEL-04에서 추가 |
 | `players` | 방장이 맨 앞, 그다음 들어온 순서. 다른 사람의 사용자 id는 주지 않는다 |
+| `settings` | 대결 규칙. 아래 "PATCH /rooms/{code}/settings" 참고. 새 방은 `wager` `""`, `bestOf` 3, `roundSeconds` 90, `evenFooting` false |
 | `joinUrl` | QR과 카톡 공유에 넣는 링크. 지금은 앱 딥링크 `laserops://join/{code}`. 도메인이 생기면 https 링크로 바뀐다 (앱이 없으면 스토어로 보내기 위해) |
 | `expiresAt` | 이때까지 아무도 안 들어오면 방이 사라진다. 누가 들어올 때마다 30분으로 다시 늘어난다 |
 
@@ -70,6 +72,32 @@
 | `409` `{ "code": "ROOM_FULL" }` | 자리가 없음. 마지막 자리에 동시에 들어와도 한 명만 들어간다 |
 | `409` `{ "code": "ROOM_NOT_WAITING" }` | 이미 시작한 방 (DUEL-04부터 생긴다) |
 | `409` `{ "code": "ALREADY_IN_OTHER_ROOM" }` | 다른 방에 들어가 있음. 그 방에서 `leave`하고 다시 |
+
+## PATCH /rooms/{code}/settings
+
+대결 규칙 바꾸기 (DUEL-02). **방장만**, 시작 전에만. 바꿀 항목만 보낸다.
+
+```json
+{ "wager": "설거지 일주일", "bestOf": 3, "roundSeconds": 90, "evenFooting": true }
+```
+
+| 필드 | 허용 값 | 설명 |
+| --- | --- | --- |
+| `wager` | 0~40자 | 내기 내용. 줄바꿈 등 제어 문자는 공백으로, 연속 공백은 하나로, 앞뒤 공백은 뗀다. `""`이면 내기 없음. 글자 수는 이모지도 1자로 센다 |
+| `bestOf` | 1, 3, 5 | 몇 판 중 과반을 먼저 이기면 승리. 3이면 3판 2선승 |
+| `roundSeconds` | 60, 90, 120 | 한 판 제한 시간(초) |
+| `evenFooting` | true / false | 켜면 해금한 무기와 상관없이 둘 다 같은 스탯 (어떤 스탯인지는 DUEL-04에서 `game_configs` 기준으로 정한다) |
+
+| 응답 | 언제 |
+| --- | --- |
+| `200 OK` RoomView | 바뀜. 보낸 항목만 바뀌고 나머지는 그대로 |
+| `400` `{ "code": "BAD_REQUEST" }` | 허용 밖 값. 이때는 아무것도 안 바뀐다 |
+| `403` `{ "code": "NOT_HOST" }` | 방장이 아님 |
+| `404` `{ "code": "ROOM_NOT_FOUND" }` | 없거나 끝난 방 |
+| `409` `{ "code": "ROOM_NOT_WAITING" }` | 이미 시작한 방 (DUEL-04부터) |
+
+- 상대는 `GET /rooms/{code}`로 바뀐 규칙을 본다. 실시간으로 알려주는 건 DUEL-04 WebSocket에서
+- 내기 내용은 경기가 끝나면 `matches.wager_text`에 남긴다 (DUEL-04)
 
 ## POST /rooms/{code}/leave
 
