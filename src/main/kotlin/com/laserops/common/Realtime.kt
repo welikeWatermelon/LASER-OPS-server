@@ -11,3 +11,6 @@ data class StompUser(val userId: UUID) : Principal {
 
 /** 앱 → 서버 방향(inbound) STOMP 프레임에 붙일 검사. 이 표시가 있는 빈만 [WebSocketConfig]가 붙인다 */
 interface InboundStompInterceptor : ChannelInterceptor
+
+/** `/user/queue/errors`로 나가는 메시지 (docs/contracts/realtime.md) */
+data class RealtimeError(val type: String = "ERROR", val code: String, val message: String)

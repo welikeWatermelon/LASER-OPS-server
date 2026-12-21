@@ -32,7 +32,7 @@
 | --- | --- |
 | `code` | 4자리 숫자 문자열 (`0042`처럼 0으로 시작할 수 있다. 숫자로 바꾸지 말 것) |
 | `mode` | 지금은 `DUEL`만 |
-| `state` | 지금은 `WAITING`만. 시작·종료는 DUEL-04에서 추가 |
+| `state` | `WAITING`(대기) → `PLAYING`(경기 중) → `FINISHED`(끝남, 5분 뒤 사라짐). 두 사람이 모두 준비하면 서버가 시작한다 (`realtime.md`) |
 | `version` | 방이 바뀔 때마다 1씩 커진다. 실시간 `ROOM_STATE`와 같은 값 (`realtime.md`) |
 | `players` | 방장이 맨 앞, 그다음 들어온 순서. 사람마다 `nickname`, `isHost`, `isMe`, `ready`. 다른 사람의 사용자 id는 주지 않는다 |
 | `settings` | 대결 규칙. 아래 "PATCH /rooms/{code}/settings" 참고. 새 방은 `wager` `""`, `bestOf` 3, `roundSeconds` 90, `evenFooting` false |
@@ -72,7 +72,7 @@
 | `200 OK` RoomView | 들어감. **이미 들어와 있으면 그대로 200** (재시도 안전) |
 | `404` `{ "code": "ROOM_NOT_FOUND" }` | 없거나 끝난 방 |
 | `409` `{ "code": "ROOM_FULL" }` | 자리가 없음. 마지막 자리에 동시에 들어와도 한 명만 들어간다 |
-| `409` `{ "code": "ROOM_NOT_WAITING" }` | 이미 시작한 방 (DUEL-04부터 생긴다) |
+| `409` `{ "code": "ROOM_NOT_WAITING" }` | 이미 시작했거나 끝난 방 |
 | `409` `{ "code": "ALREADY_IN_OTHER_ROOM" }` | 다른 방에 들어가 있음. 그 방에서 `leave`하고 다시 |
 
 ## PATCH /rooms/{code}/settings
@@ -88,7 +88,7 @@
 | `wager` | 0~40자 | 내기 내용. `""`이면 내기 없음. 아래 "내기 내용 정리" 참고 |
 | `bestOf` | 1, 3, 5 | 몇 판 중 과반을 먼저 이기면 승리. 3이면 3판 2선승 |
 | `roundSeconds` | 60, 90, 120 | 한 판 제한 시간(초) |
-| `evenFooting` | true / false | 켜면 해금한 무기와 상관없이 둘 다 같은 스탯 (어떤 스탯인지는 DUEL-04에서 `game_configs` 기준으로 정한다) |
+| `evenFooting` | true / false | 켜면 해금한 무기와 상관없이 둘 다 같은 스탯 (설정의 첫 무기, 즉 기본 무기 스탯) |
 
 - 타입이 틀리면 400 (`"bestOf": "3"`, `"evenFooting": 1`처럼 문자열 숫자나 0/1을 바꿔 받지 않는다)
 
@@ -108,17 +108,19 @@
 | `400` `{ "code": "BAD_REQUEST" }` | 허용 밖 값. 이때는 아무것도 안 바뀐다 |
 | `403` `{ "code": "NOT_HOST" }` | 방장이 아님 |
 | `404` `{ "code": "ROOM_NOT_FOUND" }` | 없거나 끝난 방 |
-| `409` `{ "code": "ROOM_NOT_WAITING" }` | 이미 시작한 방 (DUEL-04부터) |
+| `409` `{ "code": "ROOM_NOT_WAITING" }` | 이미 시작했거나 끝난 방 |
 
 - 보낸 항목만 저장한다. 방장이 빠르게 연달아 바꿔 요청이 겹쳐도 서로의 변경을 지우지 않는다. 방 만료 시간은 바뀌지 않는다
 - 상대는 `GET /rooms/{code}`로 바뀐 규칙을 본다. 실시간으로 알려주는 건 DUEL-04 WebSocket에서
-- 내기 내용은 경기가 끝나면 `matches.wager_text`에 남긴다 (DUEL-04)
+- 내기 내용은 경기가 끝나면 `matches.wager_text`에 남는다
 
 ## POST /rooms/{code}/leave
 
 본문 없음. 항상 `204 No Content` (없는 방, 들어와 있지 않던 사람이어도).
 
 - 손님이 나가면 자리가 빈다
+- **경기 중에 나가면 진다** (`realtime.md` FORFEIT)
+- 끝난 방(`FINISHED`)에 남아 있어도 다른 방에 들어갈 수 있다
 - **방장이 나가면 방이 닫힌다.** 남은 사람이 `GET`하면 404이고, 그 사람은 바로 다른 방에 들어갈 수 있다
 
 ## 메모

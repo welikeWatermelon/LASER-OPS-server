@@ -21,7 +21,7 @@
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | `shotId` | string (UUID) | 앱이 만든다. 같은 발사가 두 번 처리되지 않게 하는 키 |
-| `firedAt` | number (epoch ms) | 발사 시각. 서버는 이 시각 기준으로 최대 150ms 되돌려 판정 |
+| `firedAt` | number (epoch ms) | 발사 시각. 1:1에서는 **서버 시계로 바꾼 값** (`realtime.md` 시계 맞추기). 서버는 0.5초보다 오래된 발사는 받지 않는다 |
 | `weaponCode` | string | `game_configs.weapons`의 코드. 서버는 연사 속도 초과 발사를 무시 |
 | `measurement.angleDeg` | number | 조준 방향과 대상 방향 사이 각도(도) |
 | `measurement.distanceM` | number | 대상까지 거리(m) |
@@ -35,7 +35,7 @@
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | `shotId` | string | 어떤 발사의 결과인지 |
-| `targetId` | string | 맞은 대상 (싱글: 적 id, 1:1: 상대 userId) |
+| `targetId` | string | 맞은 대상 (싱글: 적 id. 1:1은 서버 `HIT` 메시지의 `target`이 `ME`/`OPPONENT`로 오므로, 앱이 나 또는 상대로 바꿔 넣는다) |
 | `damage` | number | 깎인 HP |
 | `remainingHp` | number | 깎인 뒤 남은 HP. 앱은 이 값을 그대로 화면에 반영 |
 
@@ -54,5 +54,5 @@ halfCone = atan(radius / distance)
 ```
 
 - 싱글: `radius`는 적 모델의 판정 반지름 (설정 데이터에 둔다)
-- 1:1: 서버가 `angleDeg <= 허용 각도`(임시 8도, 테스트 후 확정)인지, `personDetected`인지, `firedAt`이 맞는지 보고 확정
+- 1:1: 서버가 `angleDeg <= 허용 각도`(임시 8도, 테스트 후 확정)인지, `personDetected`인지, 거리(임시 30m 이하), 연사·탄창·`firedAt`을 보고 확정. 자세한 규칙과 메시지는 `realtime.md` "경기 진행"
 - 같은 "각도 안이면 명중" 개념이라 판정 테스트 케이스를 앱과 서버가 공유할 수 있다

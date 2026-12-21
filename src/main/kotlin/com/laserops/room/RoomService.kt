@@ -18,6 +18,17 @@ sealed class RoomResult {
     data object UnknownWeapon : RoomResult()
 }
 
+/** 모두 준비돼 경기가 시작됐다. match 모듈이 받아 경기를 연다 */
+data class RoomStartedEvent(val code: String, val matchId: UUID)
+
+/** match 모듈이 경기가 끝났음을 알릴 때 쓰는 입구 */
+interface RoomMatchLifecycle {
+    fun finishMatch(code: String, matchId: UUID)
+
+    /** 경기를 열지 못했을 때 (그 사이 누가 나감, 설정 없음 등). 방을 대기로 되돌린다 */
+    fun abortStart(code: String, matchId: UUID)
+}
+
 /**
  * 방 상태가 바뀌었다. [RoomBroadcaster]가 받아 방 사람들에게 알린다.
  * [formerMembers]: 이번 변경으로 방에서 빠진 사람들 (나간 사람, 닫힌 방에 있던 사람). 이들에게도 마지막으로 한 번 알린다
@@ -117,7 +128,7 @@ class RoomService(
     private val gameConfigs: GameConfigService,
     private val events: ApplicationEventPublisher,
     private val clock: Clock,
-) : RoomQueryService {
+) : RoomQueryService, RoomMatchLifecycle {
 
     private val random = SecureRandom()
     private val ttlSeconds get() = properties.waitingTtl.seconds
@@ -194,7 +205,11 @@ class RoomService(
         }
         return when (rooms.setReady(code, userId, ready, if (ready) weaponCode else null)) {
             ReadyOutcome.UPDATED -> {
+                // 둘 다 준비되면 바로 시작한다 (화면 17). 방 상태(PLAYING)를 먼저 알리고 경기를 연다
+                val matchId = UUID.randomUUID()
+                val started = ready && rooms.tryStart(code, matchId, playingTtlSeconds(room.settings))
                 events.publishEvent(RoomChangedEvent(code))
+                if (started) events.publishEvent(RoomStartedEvent(code, matchId))
                 findRoom(code)?.let { RoomResult.Ok(it) } ?: RoomResult.NotFound
             }
             ReadyOutcome.NOT_FOUND -> RoomResult.NotFound
@@ -213,12 +228,29 @@ class RoomService(
         }
     }
 
+    override fun abortStart(code: String, matchId: UUID) {
+        if (rooms.abortStart(code, matchId)) events.publishEvent(RoomChangedEvent(code))
+    }
+
+    /** 경기 중 방이 사라지지 않게: 가장 길게 가는 경우(비긴 판만 bestOf×2판)보다 넉넉히 */
+    private fun playingTtlSeconds(settings: DuelSettings): Long {
+        val worstCase = settings.bestOf * 2L * (settings.roundSeconds + ROUND_OVERHEAD_SECONDS) + PLAYING_TTL_MARGIN_SECONDS
+        return maxOf(ttlSeconds, worstCase)
+    }
+
+    override fun finishMatch(code: String, matchId: UUID) {
+        if (rooms.finish(code, matchId, properties.finishedTtl.seconds)) events.publishEvent(RoomChangedEvent(code))
+    }
+
     /** 이 사람이 이 방에 들어가 있는지 (실시간 구독 권한 확인용) */
     override fun isMember(code: String, userId: UUID): Boolean =
         findRoom(code)?.players?.any { it.userId == userId } == true
 
     companion object {
         private const val MAX_CODE_ATTEMPTS = 20
+        /** 판마다 카운트다운·쉬는 시간 몫 */
+        private const val ROUND_OVERHEAD_SECONDS = 30L
+        private const val PLAYING_TTL_MARGIN_SECONDS = 600L
         private val CODE_PATTERN = Regex("^[0-9]{4}$")
 
         fun isValidCode(code: String) = CODE_PATTERN.matches(code)

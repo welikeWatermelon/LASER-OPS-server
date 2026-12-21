@@ -8,7 +8,8 @@ enum class RoomMode(val maxPlayers: Int) {
     DUEL(2),
 }
 
-enum class RoomState { WAITING }
+/** 대기 → 경기 중 → 끝남. 끝난 방은 결과를 보여줄 동안(5분) 남았다가 사라진다 */
+enum class RoomState { WAITING, PLAYING, FINISHED }
 
 data class RoomPlayer(
     val userId: UUID,
@@ -50,6 +51,8 @@ data class Room(
     val players: List<RoomPlayer>,
     val settings: DuelSettings,
     val expiresAt: Instant,
+    /** 경기 중이거나 끝난 방의 경기 id */
+    val matchId: UUID? = null,
 )
 
 /** 설정 바꾸기 결과 */

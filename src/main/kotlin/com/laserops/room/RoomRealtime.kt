@@ -1,6 +1,7 @@
 package com.laserops.room
 
 import com.laserops.common.InboundStompInterceptor
+import com.laserops.common.RealtimeError
 import com.laserops.common.StompUser
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.ObjectProvider
@@ -9,9 +10,7 @@ import org.springframework.core.annotation.Order
 import org.springframework.messaging.Message
 import org.springframework.messaging.MessageChannel
 import org.springframework.messaging.handler.annotation.DestinationVariable
-import org.springframework.messaging.handler.annotation.MessageExceptionHandler
 import org.springframework.messaging.handler.annotation.MessageMapping
-import org.springframework.messaging.simp.SimpMessageHeaderAccessor
 import org.springframework.messaging.simp.SimpMessagingTemplate
 import org.springframework.messaging.simp.annotation.SubscribeMapping
 import org.springframework.messaging.simp.stomp.StompCommand
@@ -41,13 +40,12 @@ data class RoomStateBody(
     val players: List<RoomStatePlayer>,
     val settings: DuelSettingsView,
     val expiresAt: Instant,
+    /** 경기 중이거나 끝난 방이면 경기 id (`realtime.md` 경기 진행) */
+    val matchId: UUID?,
 )
 
 /** `/user/queue/room`으로 나가는 메시지. 계약: docs/contracts/realtime.md */
 data class RoomMessage(val type: String, val code: String, val room: RoomStateBody? = null)
-
-/** `/user/queue/errors`로 나가는 메시지 */
-data class RealtimeError(val type: String = "ERROR", val code: String, val message: String)
 
 data class ReadyMessage(val ready: Boolean? = null, val weaponCode: String? = null)
 
@@ -94,6 +92,7 @@ class RoomBroadcaster(
                 },
                 settings = room.settings.let { DuelSettingsView(it.wager, it.bestOf, it.roundSeconds, it.evenFooting) },
                 expiresAt = room.expiresAt,
+                matchId = room.matchId,
             ),
         )
     }
@@ -144,7 +143,6 @@ class RoomMessageController(
     private val broadcaster: RoomBroadcaster,
     private val messaging: SimpMessagingTemplate,
 ) {
-    private val log = LoggerFactory.getLogger(javaClass)
 
     /**
      * 지금 상태 한 번 (구독한 사람에게만 바로 답한다).
@@ -168,18 +166,5 @@ class RoomMessageController(
             else -> RealtimeError(code = "BAD_REQUEST", message = "처리할 수 없는 요청입니다")
         }
         error?.let { messaging.convertAndSendToUser(user.name, "/queue/errors", it) }
-    }
-
-    /** 메시지 모양이 틀렸거나 서버 오류가 나도 앱이 알 수 있게 나에게만 ERROR */
-    @MessageExceptionHandler(Exception::class)
-    fun onError(e: Throwable, headers: SimpMessageHeaderAccessor) {
-        val user = headers.user as? StompUser ?: return
-        val error = if (e is org.springframework.messaging.converter.MessageConversionException) {
-            RealtimeError(code = "BAD_REQUEST", message = "메시지 모양이 틀렸습니다")
-        } else {
-            log.error("실시간 메시지 처리 실패", e)
-            RealtimeError(code = "INTERNAL_ERROR", message = "잠시 후 다시 시도해 주세요")
-        }
-        messaging.convertAndSendToUser(user.name, "/queue/errors", error)
     }
 }
