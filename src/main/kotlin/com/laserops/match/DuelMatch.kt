@@ -17,6 +17,8 @@ data class MatchRules(
     val countdownMs: Long,
     val roundBreakMs: Long,
     val clockSkewMs: Long,
+    val maxShotDelayMs: Long,
+    val fireBurst: Int,
     val maxRounds: Int,
 ) {
     val winsNeeded: Int get() = bestOf / 2 + 1
@@ -84,11 +86,29 @@ class DuelMatch(
 
     private class Gun(var lastFiredAt: Long? = null, var shotsInMagazine: Int = 0)
 
+    /** 서버가 받은 시각 기준 토큰 통. [ratePerMs]로 다시 차고 [capacity]까지 쌓인다 */
+    private class Bucket(val capacity: Double, val ratePerMs: Double, var tokens: Double, var updatedAt: Long) {
+        fun take(t: Long): Boolean {
+            tokens = minOf(capacity, tokens + (t - updatedAt).coerceAtLeast(0) * ratePerMs)
+            updatedAt = t
+            if (tokens < 1.0) return false
+            tokens -= 1.0
+            return true
+        }
+    }
+
     private val startedAt = now()
     private val stats = players.associate { it.userId to PlayerStats() }
     private val hp = players.associate { it.userId to rules.playerHp }.toMutableMap()
     private val guns = players.associate { it.userId to Gun() }
+    /** 받은 발사만 기억한다 (거절한 발사까지 기억하면 마구 보낼 때 메모리가 는다) */
     private val seenShots = HashSet<UUID>()
+    private val fireBuckets = players.associate {
+        it.userId to Bucket(rules.fireBurst.toDouble(), it.weapon.rpm / 60_000.0, rules.fireBurst.toDouble(), startedAt)
+    }
+
+    /** 거절 알림도 마구 보내지 않는다 (사람마다 초당 10개까지. 경기 밖 사람 포함) */
+    private val rejectionBuckets = HashMap<UUID, Bucket>()
 
     var round = 0
         private set
@@ -125,6 +145,7 @@ class DuelMatch(
         round += 1
         players.forEach { hp[it.userId] = rules.playerHp }
         guns.values.forEach { it.lastFiredAt = null; it.shotsInMagazine = 0 }
+        fireBuckets.values.forEach { it.tokens = it.capacity }
         val t = now()
         roundStartsAt = t + rules.countdownMs
         roundEndsAt = roundStartsAt + rules.roundSeconds * 1000L
@@ -153,10 +174,10 @@ class DuelMatch(
         val shooter = players.firstOrNull { it.userId == shooterId } ?: return reject(shooterId, shot, ShotRejection.NOT_A_PLAYER)
         val t = now()
         if (finished || !roundActive || t < roundStartsAt || t > roundEndsAt) return reject(shooterId, shot, ShotRejection.ROUND_NOT_ACTIVE)
-        if (!seenShots.add(shot.shotId)) return reject(shooterId, shot, ShotRejection.DUPLICATE)
+        if (shot.shotId in seenShots) return reject(shooterId, shot, ShotRejection.DUPLICATE)
         if (shot.weaponCode != shooter.chosenWeaponCode) return reject(shooterId, shot, ShotRejection.WRONG_WEAPON)
-        // 앱 시계 기준 발사 시각: 이번 판 안이고, 서버 지금보다 크게 앞서지 않아야 한다
-        if (shot.firedAt < roundStartsAt - rules.clockSkewMs || shot.firedAt > t + rules.clockSkewMs) {
+        // 발사 시각(앱이 서버 시계로 바꾼 값): 이번 판이 시작된 뒤이고, 방금 쏜 것이어야 한다
+        if (shot.firedAt < roundStartsAt || shot.firedAt < t - rules.maxShotDelayMs || shot.firedAt > t + rules.clockSkewMs) {
             return reject(shooterId, shot, ShotRejection.BAD_TIME)
         }
 
@@ -171,6 +192,9 @@ class DuelMatch(
             if (gun.shotsInMagazine >= weapon.magazineSize) return reject(shooterId, shot, ShotRejection.RELOADING)
             if (gap < (60_000.0 / weapon.rpm) * TOLERANCE) return reject(shooterId, shot, ShotRejection.TOO_FAST)
         }
+        // 발사 시각만 보면 간격을 꾸며 한꺼번에 보낼 수 있으므로, 서버가 받은 시각으로도 연사 속도를 묶는다
+        if (!fireBuckets.getValue(shooterId).take(t)) return reject(shooterId, shot, ShotRejection.TOO_FAST)
+        seenShots += shot.shotId
         gun.lastFiredAt = shot.firedAt
         gun.shotsInMagazine += 1
         stats.getValue(shooterId).shots += 1
@@ -272,6 +296,7 @@ class DuelMatch(
                 ),
             )
         }
+        // 저장·방 정리는 [MatchOutput]이 이 잠금 밖에서 한다
         output.finished(
             MatchResult(id, roomCode, players, rules, winnerId, reason, stats.mapValues { it.value.copy() }, startedAt, now()),
         )
@@ -305,6 +330,8 @@ class DuelMatch(
     }
 
     private fun reject(shooterId: UUID, shot: Shot, reason: ShotRejection) {
+        val t = now()
+        if (!rejectionBuckets.getOrPut(shooterId) { Bucket(10.0, 10 / 1000.0, 10.0, t) }.take(t)) return
         output.send(shooterId, ShotRejectedMessage(matchId = id, shotId = shot.shotId, reason = reason))
     }
 

@@ -71,6 +71,10 @@ class RoomRepository(
     fun tryStart(code: String, matchId: UUID, ttlSeconds: Long): Boolean =
         redis.execute(TRY_START, listOf(roomKey(code), playersKey(code)), matchId.toString(), ttlSeconds.toString()) == 1L
 
+    /** 경기를 열지 못했다. 방을 대기로 되돌리고 모두의 준비를 푼다 */
+    fun abortStart(code: String, matchId: UUID): Boolean =
+        redis.execute(ABORT_START, listOf(roomKey(code), playersKey(code)), matchId.toString()) == 1L
+
     /** 경기가 끝났다. 결과를 보여줄 동안만 남긴다 */
     fun finish(code: String, matchId: UUID, ttlSeconds: Long): Boolean =
         redis.execute(FINISH, listOf(roomKey(code), playersKey(code)), matchId.toString(), ttlSeconds.toString()) == 1L
@@ -251,6 +255,25 @@ class RoomRepository(
             redis.call('EXPIRE', KEYS[1], ARGV[2])
             redis.call('EXPIRE', KEYS[2], ARGV[2])
             for i = 1, #all, 2 do redis.call('EXPIRE', 'user:' .. all[i] .. ':room', ARGV[2]) end
+            return 1
+            """.trimIndent(),
+            Long::class.java,
+        )
+
+        val ABORT_START: RedisScript<Long> = RedisScript.of(
+            """
+            if redis.call('HGET', KEYS[1], 'state') ~= 'PLAYING' then return 0 end
+            if redis.call('HGET', KEYS[1], 'matchId') ~= ARGV[1] then return 0 end
+            redis.call('HSET', KEYS[1], 'state', 'WAITING')
+            redis.call('HDEL', KEYS[1], 'matchId')
+            local all = redis.call('HGETALL', KEYS[2])
+            for i = 1, #all, 2 do
+                local player = cjson.decode(all[i + 1])
+                player.ready = false
+                player.weaponCode = cjson.null
+                redis.call('HSET', KEYS[2], all[i], cjson.encode(player))
+            end
+            redis.call('HINCRBY', KEYS[1], 'version', 1)
             return 1
             """.trimIndent(),
             Long::class.java,

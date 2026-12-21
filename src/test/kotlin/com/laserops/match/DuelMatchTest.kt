@@ -19,8 +19,8 @@ class DuelMatchTest {
 
     private fun rules(bestOf: Int = 3) = MatchRules(
         bestOf = bestOf, roundSeconds = 60, wager = "설거지", evenFooting = false, playerHp = 100,
-        hitAngleDeg = 8.0, maxDistanceM = 30.0, countdownMs = 3000, roundBreakMs = 3000, clockSkewMs = 1000,
-        maxRounds = bestOf * 2,
+        hitAngleDeg = 8.0, maxDistanceM = 30.0, countdownMs = 3000, roundBreakMs = 3000, clockSkewMs = 300,
+        maxShotDelayMs = 500, fireBurst = 3, maxRounds = bestOf * 2,
     )
 
     private fun match(bestOf: Int = 3) = DuelMatch(
@@ -189,5 +189,38 @@ class DuelMatchTest {
         // 끝난 경기의 타이머가 와도 아무 일 없다
         advance(120_000)
         assertThat(sentTo<RoundEndMessage>(a)).isEmpty()
+    }
+
+    @Test
+    fun `쏘지 않고 모아 둔 발사를 한꺼번에 보내도 받지 않는다`() {
+        val m = match()
+        m.start()
+        advance(3000 + 10_000) // 10초 동안 안 쏨
+        // 지난 10초에 쏜 것처럼 꾸민 발사 60개를 한 번에
+        val start = now - 10_000
+        repeat(60) { i -> m.fire(a.userId, shot(at = start + i * 180L, angle = 20.0)) }
+        m.forfeit(b.userId)
+        // 500ms보다 오래된 발사는 BAD_TIME. 남은 것도 받은 시각 기준 3발까지만
+        assertThat(result!!.stats.getValue(a.userId).shots).isLessThanOrEqualTo(3)
+        // 거절 알림은 초당 10개까지만 보낸다
+        assertThat(sentTo<ShotRejectedMessage>(a).size).isEqualTo(10)
+    }
+
+    @Test
+    fun `판이 시작되자마자 몰아 보낸 발사도 받은 시각 기준으로 묶인다`() {
+        val m = match()
+        m.start()
+        advance(3000)
+        // 판 시작 전 시각으로는 못 쏜다
+        m.fire(a.userId, shot(at = now - 100, angle = 20.0))
+        assertThat(sentTo<ShotRejectedMessage>(a).last().reason).isEqualTo(ShotRejection.BAD_TIME)
+        // 앞으로 300ms 안의 시각으로 간격을 맞춰 10발을 한 번에
+        repeat(10) { i -> m.fire(a.userId, shot(at = now + i * 30L, angle = 20.0)) }
+        val rejected = sentTo<ShotRejectedMessage>(a).size
+        assertThat(11 - rejected).isLessThanOrEqualTo(3)
+        // 시간이 지나면 연사 속도만큼 다시 쏠 수 있다
+        advance(1000)
+        m.fire(a.userId, shot(angle = 20.0))
+        assertThat(sentTo<ShotRejectedMessage>(a).size).isEqualTo(rejected)
     }
 }

@@ -21,7 +21,7 @@
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | `shotId` | string (UUID) | 앱이 만든다. 같은 발사가 두 번 처리되지 않게 하는 키 |
-| `firedAt` | number (epoch ms) | 발사 시각. 서버는 이 시각 기준으로 최대 150ms 되돌려 판정 |
+| `firedAt` | number (epoch ms) | 발사 시각. 1:1에서는 **서버 시계로 바꾼 값** (`realtime.md` 시계 맞추기). 서버는 0.5초보다 오래된 발사는 받지 않는다 |
 | `weaponCode` | string | `game_configs.weapons`의 코드. 서버는 연사 속도 초과 발사를 무시 |
 | `measurement.angleDeg` | number | 조준 방향과 대상 방향 사이 각도(도) |
 | `measurement.distanceM` | number | 대상까지 거리(m) |

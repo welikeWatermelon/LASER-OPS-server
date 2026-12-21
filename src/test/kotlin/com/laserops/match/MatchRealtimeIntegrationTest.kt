@@ -8,6 +8,9 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
+import org.springframework.context.ApplicationEventPublisher
+import org.springframework.data.redis.core.StringRedisTemplate
+import com.laserops.room.RoomStartedEvent
 import org.springframework.http.MediaType
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.messaging.converter.JacksonJsonMessageConverter
@@ -39,6 +42,8 @@ class MatchRealtimeIntegrationTest(
     @Autowired private val mockMvc: MockMvc,
     @Autowired private val jsonMapper: JsonMapper,
     @Autowired private val jdbc: JdbcClient,
+    @Autowired private val redis: StringRedisTemplate,
+    @Autowired private val events: ApplicationEventPublisher,
 ) : PostgresIntegrationTest() {
 
     @LocalServerPort
@@ -154,8 +159,9 @@ class MatchRealtimeIntegrationTest(
         val (code, matchId) = startDuel(host, friend, """{"wager":"설거지 일주일"}""")
 
         // 방 상태도 경기 중으로 바뀐다
-        val playing = host.room.await("ROOM_STATE")
-        assertThat(playing["room"]["state"].asString()).isIn("PLAYING", "WAITING")
+        val playing = generateSequence { host.room.poll(5, TimeUnit.SECONDS) }
+            .first { it["type"].asString() == "ROOM_STATE" && it["room"]["state"].asString() == "PLAYING" }
+        assertThat(playing["room"]["matchId"].asString()).isEqualTo(matchId)
 
         repeat(2) {
             awaitRoundLive(host)
@@ -222,5 +228,44 @@ class MatchRealtimeIntegrationTest(
         val end = host.match.await("MATCH_END")
         assertThat(end["winner"].asString()).isEqualTo("ME")
         assertThat(end["reason"].asString()).isEqualTo("FORFEIT")
+    }
+
+    @Test
+    fun `방장이 경기 중에 나가면 방은 닫히고 손님이 이긴다`() {
+        val host = guest()
+        val friend = guest()
+        val (code, _) = startDuel(host, friend)
+        awaitRoundLive(friend)
+
+        mockMvc.post("/rooms/$code/leave") { header("Authorization", "Bearer ${host.token}") }
+        val end = friend.match.await("MATCH_END")
+        assertThat(end["winner"].asString()).isEqualTo("ME")
+        assertThat(end["reason"].asString()).isEqualTo("FORFEIT")
+        friend.room.await("ROOM_CLOSED")
+    }
+
+    @Test
+    fun `시작 직후 경기를 열 수 없으면 방은 대기로 돌아가고 준비가 풀린다`() {
+        val host = guest()
+        val code = jsonMapper.readTree(
+            mockMvc.post("/rooms") {
+                header("Authorization", "Bearer ${host.token}")
+                contentType = MediaType.APPLICATION_JSON
+                content = """{"mode":"DUEL"}"""
+            }.andReturn().response.contentAsString,
+        )["code"].asString()
+        // 시작 처리(TRY_START)와 경기 열기 사이에 상대가 나간 상황: 방은 PLAYING인데 한 명뿐
+        val matchId = UUID.randomUUID()
+        redis.opsForHash<String, String>().putAll("room:$code", mapOf("state" to "PLAYING", "matchId" to matchId.toString()))
+        connect(host)
+        host.session.listen("/app/rooms/$code/state", host.room)
+        host.room.await("ROOM_STATE")
+
+        events.publishEvent(RoomStartedEvent(code, matchId))
+
+        val back = generateSequence { host.room.poll(5, TimeUnit.SECONDS) }
+            .first { it["type"].asString() == "ROOM_STATE" && it["room"]["state"].asString() == "WAITING" }
+        assertThat(back["room"]["matchId"].isNull).isTrue()
+        assertThat(host.match).isEmpty()
     }
 }

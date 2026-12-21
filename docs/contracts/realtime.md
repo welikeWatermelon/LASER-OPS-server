@@ -105,14 +105,17 @@
 
 ### 흐름
 
-1. 방 두 사람이 모두 준비(READY)하면 서버가 바로 시작한다. 방 `state`가 `PLAYING`이 되고 `ROOM_STATE.room.matchId`가 생긴다
+1. 방 두 사람이 모두 준비(READY)하면 서버가 바로 시작한다. 먼저 `ROOM_STATE`(`state: PLAYING`, `matchId`)가 가고, 이어서 경기 메시지가 간다
+   - 그 사이에 누가 나갔거나, 준비한 뒤 설정이 바뀌어 고른 무기가 사라졌으면 경기를 열지 않는다. 방은 `WAITING`으로 돌아가고 모두의 준비가 풀린다 (`ROOM_STATE`로 알림)
 2. 두 사람에게 `MATCH_START`, 이어서 `ROUND_START` (카운트다운 3초)
 3. `startsAt`부터 `endsAt`까지 발사를 받는다. 명중이면 두 사람에게 `HIT`
 4. 한쪽 HP가 0이 되거나 시간이 다 되면 `ROUND_END`. 쉬는 시간(3초) 뒤 다음 `ROUND_START`
 5. 한쪽이 과반(3판이면 2판)을 이기면 `MATCH_END`. 방 `state`는 `FINISHED`가 되고 5분 뒤 사라진다
 6. 경기 중에 방을 나가면(`POST /rooms/{code}/leave`) 그 사람이 진다 (`reason: FORFEIT`)
 
-모든 경기 메시지는 **받는 사람 기준**이다: `ME`(나), `OPPONENT`(상대), `DRAW`(비김). 시각은 모두 epoch ms(서버 시계).
+모든 경기 메시지는 **받는 사람 기준**이다: `ME`(나), `OPPONENT`(상대), `DRAW`(비김). 시각은 모두 epoch ms, **서버 시계**다.
+
+**시계 맞추기:** 앱은 `ROUND_START`를 받을 때 `offset = serverTime - 받은 시각(앱 시계)`을 구해 두고, 발사의 `firedAt`을 `앱 시계 + offset`(서버 시계)으로 보낸다. 서버는 `firedAt`이 서버 지금보다 0.5초 넘게 과거이거나 0.3초 넘게 미래면 받지 않는다.
 
 ### 서버 → 앱 (`/user/queue/match`)
 
@@ -122,6 +125,7 @@
   "me": { "nickname": "게스트1", "weaponCode": "BASIC" }, "opponent": { "nickname": "게스트2", "weaponCode": "BASIC" },
   "weapon": { "damage": 100, "rpm": 300, "magazineSize": 30, "reloadMs": 1500 } }
 ```
+- `me.weaponCode`: 발사의 `weaponCode`로 이 값을 보낸다
 - `weapon`: 이번 경기에서 **내 발사를 판정할 때 쓰는 스탯**. 스탯 통일이면 설정의 첫 무기(기본 무기) 스탯이다. 앱의 연사·탄창 표시는 이 값을 따른다
 
 ```json
@@ -140,6 +144,7 @@
 { "type": "SHOT_REJECTED", "matchId": "…", "shotId": "…", "reason": "TOO_FAST" }
 ```
 - 쏜 사람에게만. 빗나간 발사는 거절이 아니라 아무 메시지도 없다
+- 거절 알림은 사람마다 초당 10개까지만 보낸다 (넘으면 알림 없이 버린다)
 
 | reason | 뜻 |
 | --- | --- |
@@ -147,9 +152,9 @@
 | `NOT_A_PLAYER` | 이 경기에 나온 사람이 아님 |
 | `DUPLICATE` | 이미 받은 `shotId` |
 | `WRONG_WEAPON` | 준비할 때 고른 무기와 다름 |
-| `TOO_FAST` | 연사 속도(`rpm`)보다 빠름 |
+| `TOO_FAST` | 연사 속도(`rpm`)보다 빠름. `firedAt` 간격과 **서버가 받은 시각** 둘 다 본다 (한꺼번에 몰려 오면 3발까지만) |
 | `RELOADING` | 탄창(`magazineSize`)을 다 썼고 재장전 시간(`reloadMs`)이 안 지남 |
-| `BAD_TIME` | `firedAt`이 이번 판 시작 전이거나, 서버 지금보다 1초 넘게 앞서거나, 앞 발사보다 이름 |
+| `BAD_TIME` | `firedAt`(서버 시계)이 이번 판 시작 전, 서버 지금보다 0.5초 넘게 과거, 0.3초 넘게 미래, 또는 앞 발사보다 이름 |
 
 ```json
 { "type": "ROUND_END", "matchId": "…", "round": 1, "winner": "ME", "reason": "KO", "score": { "me": 1, "opponent": 0 } }
@@ -173,7 +178,8 @@
 - 모양은 `game-events.md` ShotInput과 같다 (1:1이라 `targetId`는 보내지 않는다)
 - 서버 판정 (임시 값, 테스트 후 확정)
   - 명중: `personDetected`이고 `angleDeg`가 0~8도, `distanceM`이 0 초과 30m 이하
-  - 연사: 앞 발사와 `60000 / rpm`ms 이상 차이 (흔들림 10% 봐줌)
+  - 시각: `firedAt`은 서버 시계로 바꾼 값. 서버 지금 기준 0.5초 전 ~ 0.3초 뒤만 받는다 (쏘지 않고 모아 둔 발사를 한꺼번에 보내지 못하게)
+  - 연사: 앞 발사와 `60000 / rpm`ms 이상 차이 (흔들림 10% 봐줌). 서버가 받은 시각으로도 같은 속도로 묶는다 (한 번에 3발까지 몰려 와도 됨)
   - 탄창: `magazineSize`발을 쏘면 `reloadMs` 이상 쉬어야 한다. 그만큼 쉬면 언제든 탄창이 다시 찬 것으로 본다 (앱이 다 쓰기 전에 재장전해도 된다)
 - 모양이 틀리면 `/user/queue/errors`로 `BAD_REQUEST`, 진행 중인 경기가 아니면 `MATCH_NOT_FOUND`
 
