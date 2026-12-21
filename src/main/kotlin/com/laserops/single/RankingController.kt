@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Max
 import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -22,13 +23,13 @@ import java.util.UUID
 data class RankingRunRequest(
     @field:NotNull val runId: UUID?,
     @field:NotNull @field:Min(0) val configVersion: Int?,
-    @field:NotBlank @field:Size(max = 32) val weaponCode: String?,
+    @field:NotBlank @field:Pattern(regexp = "^[A-Z0-9_]{1,32}$") val weaponCode: String?,
     @field:NotNull @field:Min(0) @field:Max(MAX_WAVES.toLong()) val bestWave: Int?,
     @field:NotNull @field:Min(0) val score: Int?,
     @field:NotNull @field:Min(1) @field:Max(MAX_PLAY_MS) val playMs: Long?,
     @field:NotNull @field:Min(0) @field:Max(1_000_000) val shots: Int?,
     @field:NotNull @field:Min(0) @field:Max(1_000_000) val kills: Int?,
-    @field:NotNull @field:Size(max = MAX_WAVES) val waveDurationsMs: List<@NotNull @Min(0) Long>?,
+    @field:NotNull @field:Size(max = MAX_WAVES) val waveDurationsMs: List<@NotNull @Min(0) @Max(MAX_PLAY_MS) Long>?,
 ) {
     @get:AssertTrue(message = "waveDurationsMs 길이는 bestWave와 같아야 합니다")
     val isWaveCountMatching: Boolean
@@ -52,7 +53,11 @@ data class RankingRunRequest(
     }
 }
 
-data class RankingRunResponse(val runId: UUID, val status: RankingRunStatus, val bestWave: Int, val score: Int)
+/**
+ * VALID/SUSPECT는 돌려주지 않는다. 알려주면 runId만 바꿔가며 검사 기준선을 찾아낼 수 있다.
+ * 앱은 어느 쪽이든 결과 화면을 똑같이 보여준다.
+ */
+data class RankingRunResponse(val runId: UUID, val bestWave: Int, val score: Int)
 
 @RestController
 class RankingController(
@@ -67,7 +72,7 @@ class RankingController(
                 .body(ErrorResponse(code = "UNAUTHORIZED", message = "로그인이 필요합니다"))
 
         val result = rankingService.submit(userId, request.runId!!, request.toSubmission())
-        val body = result.run.let { RankingRunResponse(it.clientRunId, it.status, it.bestWave, it.score) }
+        val body = result.run.let { RankingRunResponse(it.clientRunId, it.bestWave, it.score) }
         return ResponseEntity.status(if (result.created) HttpStatus.CREATED else HttpStatus.OK).body(body)
     }
 }

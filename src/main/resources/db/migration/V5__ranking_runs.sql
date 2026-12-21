@@ -19,7 +19,4 @@ create table ranking_runs (
     unique (user_id, client_run_id)
 );
 
--- 랭킹 조회(다음 작업): VALID 기록을 웨이브·점수 순으로
-create index ranking_runs_leaderboard_idx on ranking_runs (best_wave desc, score desc, created_at)
-    where status = 'VALID';
-create index ranking_runs_user_idx on ranking_runs (user_id, created_at desc);
+-- 랭킹 조회용 인덱스는 조회 쿼리를 만들 때 그 쿼리에 맞춰 추가한다

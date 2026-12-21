@@ -29,7 +29,9 @@ object RankingRunValidator {
 
     fun suspectReasons(run: RankingRunSubmission, config: GameConfig?): List<String> = buildList {
         if (run.waveDurationsMs.any { it < MIN_WAVE_MS }) add("WAVE_TOO_FAST")
-        if (run.waveDurationsMs.sum() > run.playMs) add("WAVE_TIME_EXCEEDS_PLAY_TIME")
+        if (saturatingSum(run.waveDurationsMs) > run.playMs) add("WAVE_TIME_EXCEEDS_PLAY_TIME")
+        // 웨이브를 깨려면 적을 최소 하나는 쓰러뜨려야 한다 (웨이브 구성이 생기면 실제 적 수로 바꾼다)
+        if (run.kills < run.bestWave) add("KILLS_BELOW_WAVES")
 
         if (config == null) {
             add("UNKNOWN_CONFIG_VERSION")
@@ -49,4 +51,8 @@ object RankingRunValidator {
         val shotsPerKill = ceil(weakestHp.toDouble() / weapon.damage).toLong().coerceAtLeast(1)
         if (run.kills.toLong() * shotsPerKill > run.shots) add("KILLS_EXCEED_SHOTS")
     }
+
+    /** 합이 Long을 넘으면 Long.MAX_VALUE (넘쳐서 음수가 되면 검사를 통과해 버린다) */
+    private fun saturatingSum(values: List<Long>): Long =
+        values.fold(0L) { acc, v -> runCatching { Math.addExact(acc, v) }.getOrDefault(Long.MAX_VALUE) }
 }

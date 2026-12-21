@@ -85,4 +85,24 @@ class RankingRunValidatorTest {
         val cheat = honest.copy(shots = 10_000, kills = 20_000, waveDurationsMs = listOf(100, 100, 100))
         assertThat(reasons(cheat)).containsExactlyInAnyOrder("WAVE_TOO_FAST", "FIRE_RATE_EXCEEDED", "KILLS_EXCEED_SHOTS")
     }
+
+    @Test
+    fun `웨이브를 깼는데 처치가 웨이브 수보다 적으면 의심`() {
+        // 쏘지도 죽이지도 않고 웨이브 7200개를 깼다는 기록
+        val forged = honest.copy(
+            bestWave = 7200,
+            waveDurationsMs = List(7200) { 3_000L },
+            playMs = 21_600_000,
+            shots = 0,
+            kills = 0,
+        )
+        assertThat(reasons(forged)).contains("KILLS_BELOW_WAVES")
+        assertThat(reasons(honest.copy(kills = 3, shots = 10))).doesNotContain("KILLS_BELOW_WAVES")
+    }
+
+    @Test
+    fun `웨이브 시간 합이 Long을 넘어도 음수로 돌아가지 않는다`() {
+        val overflow = honest.copy(waveDurationsMs = listOf(Long.MAX_VALUE, Long.MAX_VALUE, 3_000))
+        assertThat(reasons(overflow)).contains("WAVE_TIME_EXCEEDS_PLAY_TIME")
+    }
 }

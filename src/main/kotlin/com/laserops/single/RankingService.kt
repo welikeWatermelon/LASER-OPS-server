@@ -28,7 +28,7 @@ class RankingService(
         val reasons = RankingRunValidator.suspectReasons(run, configFor(run.configVersion))
         val status = if (reasons.isEmpty()) RankingRunStatus.VALID else RankingRunStatus.SUSPECT
         val inserted = runs.insertIfAbsent(userId, clientRunId, run, status, reasons, clock.instant())
-        if (status == RankingRunStatus.SUSPECT) {
+        if (inserted && status == RankingRunStatus.SUSPECT) {
             log.info("의심 기록: user={}, run={}, reasons={}", userId, clientRunId, reasons)
         }
 
@@ -37,6 +37,9 @@ class RankingService(
         return SubmitResult(stored, created = inserted)
     }
 
-    /** 버전 0은 앱 내장 기본값으로 한 플레이. 서버 첫 설정(v1)과 같은 값이라 v1로 검사한다 */
+    /**
+     * 버전 0은 앱 내장 기본값으로 한 플레이. 앱 기본값은 서버 v1과 같게 유지하므로 v1로 검사한다.
+     * 앱 기본값을 바꿀 때는 이 대응도 같이 바꿔야 한다 (docs/contracts/ranking.md).
+     */
     private fun configFor(version: Int) = gameConfigs.publishedVersion(if (version == 0) 1 else version)
 }

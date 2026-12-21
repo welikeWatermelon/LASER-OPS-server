@@ -47,23 +47,36 @@ class RankingIntegrationTest(
         content = jsonMapper.writeValueAsString(body)
     }
 
+    private fun storedStatus(runId: UUID): String =
+        jdbc.sql("select status from ranking_runs where client_run_id = :id")
+            .param("id", runId)
+            .query(String::class.java)
+            .single()
+
     @Test
-    fun `정상 기록은 VALID로 저장된다`() {
+    fun `정상 기록은 VALID로 저장되고, 응답에는 판정 결과가 없다`() {
         val runId = UUID.randomUUID()
         submit(guestToken(), run(runId)).andExpect {
             status { isCreated() }
             jsonPath("$.runId") { value(runId.toString()) }
-            jsonPath("$.status") { value("VALID") }
+            jsonPath("$.status") { doesNotExist() }
             jsonPath("$.bestWave") { value(3) }
         }
+        assertThat(storedStatus(runId)).isEqualTo("VALID")
     }
 
     @Test
     fun `앱 기본값(버전 0)으로 한 기록도 v1 기준으로 검사해 VALID`() {
-        submit(guestToken(), run(overrides = mapOf("configVersion" to 0))).andExpect {
-            status { isCreated() }
-            jsonPath("$.status") { value("VALID") }
-        }
+        val runId = UUID.randomUUID()
+        submit(guestToken(), run(runId, mapOf("configVersion" to 0))).andExpect { status { isCreated() } }
+        assertThat(storedStatus(runId)).isEqualTo("VALID")
+    }
+
+    @Test
+    fun `배포된 적 없는 설정 버전은 201이지만 SUSPECT`() {
+        val runId = UUID.randomUUID()
+        submit(guestToken(), run(runId, mapOf("configVersion" to 999))).andExpect { status { isCreated() } }
+        assertThat(storedStatus(runId)).isEqualTo("SUSPECT")
     }
 
     @Test
@@ -71,7 +84,7 @@ class RankingIntegrationTest(
         val runId = UUID.randomUUID()
         val response = submit(guestToken(), run(runId, mapOf("shots" to 5_000))).andExpect {
             status { isCreated() }
-            jsonPath("$.status") { value("SUSPECT") }
+            jsonPath("$.status") { doesNotExist() }
             jsonPath("$.suspectReasons") { doesNotExist() }
         }.andReturn().response.contentAsString
         assertThat(response).doesNotContain("FIRE_RATE")
@@ -92,7 +105,7 @@ class RankingIntegrationTest(
         // 오프라인 재전송. 내용이 달라도 처음 결과를 그대로 준다
         submit(token, run(runId, mapOf("bestWave" to 0, "waveDurationsMs" to emptyList<Int>()))).andExpect {
             status { isOk() }
-            jsonPath("$.status") { value("VALID") }
+            jsonPath("$.status") { doesNotExist() }
             jsonPath("$.bestWave") { value(3) }
         }
 
@@ -121,6 +134,16 @@ class RankingIntegrationTest(
         submit(token, run(overrides = mapOf("runId" to null))).andExpect { status { isBadRequest() } }
         submit(token, run(overrides = mapOf("runId" to "not-a-uuid"))).andExpect { status { isBadRequest() } }
         submit(token, run(overrides = mapOf("playMs" to 0))).andExpect { status { isBadRequest() } }
+        // 웨이브 시간 하나하나도 범위가 있다 (아주 큰 값끼리 더해 합계 검사를 피하는 것 방지)
+        submit(token, run(overrides = mapOf("waveDurationsMs" to listOf(Long.MAX_VALUE, Long.MAX_VALUE, 3_000)))).andExpect {
+            status { isBadRequest() }
+        }
+        submit(token, run(overrides = mapOf("waveDurationsMs" to listOf(20_000, -1, 20_000)))).andExpect { status { isBadRequest() } }
+        // 코드에 허용하지 않는 글자 (NUL은 DB 저장에서 500이 났었다)
+        submit(token, run(overrides = mapOf("weaponCode" to "BA\u0000SIC"))).andExpect { status { isBadRequest() } }
+        submit(token, run(overrides = mapOf("weaponCode" to "basic"))).andExpect { status { isBadRequest() } }
+        // 정수 자리에 소수
+        submit(token, run(overrides = mapOf("score" to 3.7))).andExpect { status { isBadRequest() } }
     }
 
     @Test
