@@ -54,7 +54,7 @@ data class StoryResultRequest(
     )
 
     companion object {
-        const val MAX_WAVES = 50
+        const val MAX_WAVES = com.laserops.config.StoryStages.MAX_WAVES
         /** 스테이지 하나에 2시간을 넘기는 결과는 받지 않는다 */
         const val MAX_PLAY_MS = 2L * 60 * 60 * 1000
     }
@@ -64,6 +64,8 @@ data class StoryResultResponse(
     val resultId: UUID,
     val stageCode: String,
     val cleared: Boolean,
+    /** 서버 검사를 통과했는지. false면 별 0, 진행도 반영 없음 (사유는 알려주지 않는다) */
+    val accepted: Boolean,
     /** 이번 결과로 받은 별. 서버가 계산한다 (앱이 보낸 값이 아님) */
     val stars: Int,
     /** 이 스테이지에서 지금까지 받은 가장 많은 별 */
@@ -95,7 +97,7 @@ class StoryController(
             is StorySubmitOutcome.Saved -> {
                 val r = outcome.result
                 ResponseEntity.status(if (outcome.created) HttpStatus.CREATED else HttpStatus.OK)
-                    .body(StoryResultResponse(r.clientResultId, r.stageCode, r.cleared, r.stars, outcome.bestStars, r.unlocked))
+                    .body(StoryResultResponse(r.clientResultId, r.stageCode, r.cleared, r.accepted, r.stars, outcome.bestStars, r.unlocked))
             }
         }
     }

@@ -66,10 +66,10 @@ If-None-Match: "3"        (선택. 폰에 저장된 설정의 ETag)
 | 필드 | 타입 | 설명 |
 | --- | --- | --- |
 | `code` | string | 스테이지 코드. 영문·숫자·`-`·`_` 1~32자. 진행도·결과 제출에 쓴다 |
-| `chapter`, `order` | int | 챕터와 챕터 안 순서 (1부터). **(chapter, order) 순서로 앞 스테이지를 깨야 다음이 열린다** |
+| `chapter`, `order` | int | 챕터와 챕터 안 순서 (1부터. `1.0`처럼 소수점이 붙은 정수도 받는다). **(chapter, order) 순서로 앞 스테이지를 깨야 다음이 열린다** |
 | `name` | string | 표시용 이름 |
 | `waves[].enemies[]` | `{code, count}` | 웨이브마다 나오는 적 종류(`enemies[].code`)와 마릿수(1~200). 웨이브는 1~50개 |
-| `stars` | object (선택) | 별 기준. 빼면 `minHpRatio` 0.5, `minAccuracy` 0.7. 둘 다 0~1 |
+| `stars` | object (선택) | 별 기준. 빼거나 `null`이면 `minHpRatio` 0.5, `minAccuracy` 0.7. 둘 다 0~1 |
 
 - 별: 클리어 1개 + 남은 HP 비율이 `minHpRatio` 이상이면 1개 + 명중률(맞힌 수/쏜 수)이 `minAccuracy` 이상이면 1개 (screens.md 화면 4)
 - **v2(2026-12-21 배포)는 임시 구성**: 챕터 1, 스테이지 1-1 ~ 1-5, 적은 모두 `DUMMY`. 적 AI(SGL-01)·기획이 정해지면 새 버전으로 바꾼다

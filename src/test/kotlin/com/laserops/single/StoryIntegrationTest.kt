@@ -66,7 +66,8 @@ class StoryIntegrationTest(
         val id = UUID.randomUUID()
         val (status, body) = submit(token, clear11(id))
         assertThat(status).isEqualTo(201)
-        assertThat(body!!["stars"].asInt()).isEqualTo(3)
+        assertThat(body!!["accepted"].asBoolean()).isTrue()
+        assertThat(body["stars"].asInt()).isEqualTo(3)
         assertThat(body["bestStars"].asInt()).isEqualTo(3)
         assertThat(body["unlocked"].texts()).containsExactly("1-2")
 
@@ -101,7 +102,8 @@ class StoryIntegrationTest(
         val token = guestToken()
         val (status, body) = submit(token, clear11(overrides = mapOf("waveDurationsMs" to listOf(500))))
         assertThat(status).isEqualTo(201)
-        assertThat(body!!["stars"].asInt()).isEqualTo(0)
+        assertThat(body!!["accepted"].asBoolean()).isFalse()
+        assertThat(body["stars"].asInt()).isEqualTo(0)
         assertThat(body["unlocked"]).isEmpty()
         assertThat(board(token)["cleared"].asInt()).isEqualTo(0)
     }
@@ -114,5 +116,22 @@ class StoryIntegrationTest(
         assertThat(submit(token, clear11(overrides = mapOf("stageCode" to "1 1"))).first).isEqualTo(400)
         assertThat(submit(token, clear11(overrides = mapOf("resultId" to null))).first).isEqualTo(400)
         assertThat(mockMvc.get("/story/stages").andReturn().response.status).isEqualTo(401)
+    }
+
+    @Test
+    fun `최대 HP를 마음대로 보내면 별을 못 받는다`() {
+        val token = guestToken()
+        val (_, body) = submit(token, clear11(overrides = mapOf("hpLeft" to 1, "maxHp" to 1)))
+        assertThat(body!!["accepted"].asBoolean()).isFalse()
+        assertThat(board(token)["cleared"].asInt()).isEqualTo(0)
+    }
+
+    @Test
+    fun `같은 스테이지를 다른 결과로 동시에 깨도 새로 열림은 한 번만`() {
+        val token = guestToken()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val answers = (1..4).map { pool.submit<JsonNode?> { submit(token, clear11()).second } }.map { it.get() }
+        pool.shutdown()
+        assertThat(answers.count { it!!["unlocked"].size() == 1 }).isEqualTo(1)
     }
 }

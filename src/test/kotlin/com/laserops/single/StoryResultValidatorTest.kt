@@ -70,6 +70,7 @@ class StoryResultValidatorTest {
         assertThat(reasons(clear.copy(hits = 13))).contains("HITS_EXCEED_SHOTS")
         assertThat(reasons(clear.copy(shots = 500, hits = 400))).contains("FIRE_RATE_EXCEEDED")
         assertThat(reasons(clear.copy(hpLeft = 0))).contains("CLEARED_WITHOUT_HP")
+        assertThat(reasons(clear.copy(hpLeft = 1, maxHp = 1))).contains("MAX_HP_MISMATCH")
         assertThat(reasons(clear.copy(weaponCode = "RAILGUN"))).contains("UNKNOWN_WEAPON")
         assertThat(StoryResultValidator.suspectReasons(clear, null, null)).contains("UNKNOWN_CONFIG_VERSION")
         assertThat(StoryResultValidator.suspectReasons(clear, config, null)).contains("UNKNOWN_STAGE")

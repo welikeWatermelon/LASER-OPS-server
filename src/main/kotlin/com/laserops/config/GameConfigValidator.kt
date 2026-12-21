@@ -2,7 +2,7 @@ package com.laserops.config
 
 /**
  * 배포할 수 있는 설정인지 검사한다. 규칙은 docs/contracts/game-config.md "값 규칙"이고,
- * 앱(src/game/gameConfig.ts)도 같은 규칙으로 검사한다. 한쪽만 바꾸면 앱과 서버가 서로 다른 버전을 쓰게 된다.
+ * 앱(src/game/gameConfig.ts)도 같은 규칙으로 검사해야 한다. 한쪽만 바꾸면 앱과 서버가 서로 다른 버전을 쓰게 된다.
  *
  * @return 문제 목록. 비어 있으면 통과
  */

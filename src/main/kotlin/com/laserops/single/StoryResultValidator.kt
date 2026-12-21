@@ -28,6 +28,13 @@ object StoryResultValidator {
     /** 웨이브 하나를 이보다 빨리 깰 수는 없다고 본다 (랭킹과 같은 기준) */
     const val MIN_WAVE_MS = RankingRunValidator.MIN_WAVE_MS
 
+    /**
+     * 싱글 플레이어 최대 HP. 1:1(`laserops.match.player-hp`)과 같은 100으로 정한다.
+     * 앱이 최대 HP를 마음대로 보내면 HP 별을 항상 받을 수 있어서 이 값이 아니면 의심으로 본다.
+     * 무기·업그레이드로 바뀌게 되면 게임 설정으로 옮긴다
+     */
+    const val PLAYER_MAX_HP = 100
+
     /** @param stage 그 설정에서 찾은 스테이지. 없으면 null */
     fun suspectReasons(result: StoryResultSubmission, config: GameConfig?, stage: StageDef?): List<String> = buildList {
         if (result.waveDurationsMs.any { it < MIN_WAVE_MS }) add("WAVE_TOO_FAST")
@@ -35,6 +42,7 @@ object StoryResultValidator {
             add("WAVE_TIME_EXCEEDS_PLAY_TIME")
         }
         if (result.hits > result.shots) add("HITS_EXCEED_SHOTS")
+        if (result.maxHp != PLAYER_MAX_HP) add("MAX_HP_MISMATCH")
         if (result.hpLeft > result.maxHp) add("HP_EXCEEDS_MAX")
         if (result.cleared && result.hpLeft == 0) add("CLEARED_WITHOUT_HP")
 
@@ -61,7 +69,8 @@ object StoryResultValidator {
         val maxShots = result.playMs * weapon.rpm / 60_000 + 1
         if (result.shots > maxShots) add("FIRE_RATE_EXCEEDED")
 
-        // 처치마다 그 적 hp를 깎을 만큼은 맞혀야 한다. 어떤 적을 잡았는지 모르면 가장 약한 적으로 본다
+        // 처치마다 그 적 hp를 깎을 만큼은 맞혀야 한다. 어떤 적을 잡았는지 모르면 가장 약한 적으로 본다.
+        // "클리어 = 모든 적을 플레이어가 쓰러뜨림"을 전제로 한다. 자폭·도망 같은 적이 생기면(SGL-01) 다시 본다
         val hpByCode = config.enemies.associate { it.code to it.hp }
         val hitsFor = { hp: Int -> ceil(hp.toDouble() / weapon.damage).toLong().coerceAtLeast(1) }
         val neededHits = if (result.cleared) {

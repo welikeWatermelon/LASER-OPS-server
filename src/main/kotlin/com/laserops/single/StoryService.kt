@@ -85,6 +85,9 @@ class StoryService(
     @Transactional
     fun submit(userId: UUID, clientResultId: UUID, result: StoryResultSubmission): StorySubmitOutcome {
         repository.find(userId, clientResultId)?.let { return saved(userId, it, created = false) }
+        // 같은 사람의 결과가 동시에 와도 하나씩 처리한다 (같은 스테이지가 두 번 "새로 열림"으로 나가지 않게)
+        repository.lockUser(userId)
+        repository.find(userId, clientResultId)?.let { return saved(userId, it, created = false) }
 
         val currentStages = gameConfigs.currentConfig()?.storyStages().orEmpty()
         val progress = repository.progress(userId)

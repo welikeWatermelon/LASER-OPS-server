@@ -14,6 +14,7 @@ data class StoredStoryResult(
     val clientResultId: UUID,
     val stageCode: String,
     val cleared: Boolean,
+    val accepted: Boolean,
     val stars: Int,
     val unlocked: List<String>,
 )
@@ -23,6 +24,14 @@ class StoryRepository(
     private val jdbc: JdbcClient,
     private val jsonMapper: JsonMapper,
 ) {
+
+    /** 이 트랜잭션이 끝날 때까지 같은 사용자의 다른 제출을 기다리게 한다 (열림 계산이 겹치지 않게) */
+    fun lockUser(userId: UUID) {
+        jdbc.sql("select pg_advisory_xact_lock(hashtextextended(:key, 0))")
+            .param("key", "story:$userId")
+            .query { _, _ -> Unit }
+            .list()
+    }
 
     fun progress(userId: UUID): Map<String, StageProgress> =
         jdbc.sql("select stage_code, stars, best_time_ms from story_progress where user_id = :userId")
@@ -98,7 +107,7 @@ class StoryRepository(
     fun find(userId: UUID, clientResultId: UUID): StoredStoryResult? =
         jdbc.sql(
             """
-            select client_result_id, stage_code, cleared, stars, unlocked::text as unlocked
+            select client_result_id, stage_code, cleared, status, stars, unlocked::text as unlocked
             from story_results where user_id = :userId and client_result_id = :id
             """.trimIndent(),
         )
@@ -109,6 +118,7 @@ class StoryRepository(
                     clientResultId = rs.getObject("client_result_id", UUID::class.java),
                     stageCode = rs.getString("stage_code"),
                     cleared = rs.getBoolean("cleared"),
+                    accepted = rs.getString("status") == RankingRunStatus.VALID.name,
                     stars = rs.getInt("stars"),
                     unlocked = jsonMapper.readValue(rs.getString("unlocked")),
                 )

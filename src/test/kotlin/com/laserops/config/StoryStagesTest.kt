@@ -30,6 +30,11 @@ class StoryStagesTest {
     }
 
     @Test
+    fun `소수점이 붙은 정수와 null 별 기준은 받는다`() {
+        assertThat(problems("""[{"code":"1-1","chapter":1.0,"order":1,"name":"a","stars":null,"waves":[{"enemies":[{"code":"DUMMY","count":2.0}]}]}]""")).isEmpty()
+    }
+
+    @Test
     fun `빈 배열은 통과`() {
         assertThat(problems("[]")).isEmpty()
     }

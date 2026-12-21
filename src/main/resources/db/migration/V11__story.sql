@@ -55,3 +55,11 @@ select 2, weapons, enemies,
        ]'::jsonb,
        '2026-12-21T12:00:00Z'
 from game_configs where version = 1;
+
+-- v1이 없으면 위 insert가 조용히 아무것도 안 넣으므로 확인한다
+do $$
+begin
+    if not exists (select 1 from game_configs where version = 2) then
+        raise exception 'V11: 게임 설정 v2(스토리 임시 구성)를 만들지 못했습니다 (v1 없음)';
+    end if;
+end $$;

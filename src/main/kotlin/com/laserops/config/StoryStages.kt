@@ -23,7 +23,8 @@ data class StageDef(
 }
 
 /**
- * game_configs.stages(JSON)를 읽고 검사한다. 앱(src/game/gameConfig.ts)도 같은 규칙으로 검사한다.
+ * game_configs.stages(JSON)를 읽고 검사한다. 앱(src/game/gameConfig.ts)도 같은 규칙으로 검사해야 한다.
+ * 정수 자리의 1.0처럼 소수점이 붙은 정수는 정수로 받는다 (jsonb가 그대로 보존하고, 앱 Number.isInteger도 받는다).
  * 스테이지 순서는 (chapter, order) 오름차순이고, 앞 스테이지를 깨야 다음이 열린다.
  */
 object StoryStages {
@@ -83,7 +84,7 @@ object StoryStages {
             }
         }
 
-        val stars = node.get("stars")?.let { s ->
+        val stars = node.get("stars")?.takeUnless { it.isNull }?.let { s ->
             val hp = s.ratio("minHpRatio")
             val accuracy = s.ratio("minAccuracy")
             if (hp == null || accuracy == null) null.also { problems.add("$where: stars의 minHpRatio·minAccuracy는 0~1") }
@@ -97,7 +98,7 @@ object StoryStages {
     private fun JsonNode.text(field: String): String? = get(field)?.takeIf { it.isString }?.asString()
 
     private fun JsonNode.positiveInt(field: String): Int? =
-        get(field)?.takeIf { it.isIntegralNumber && it.canConvertToInt() }?.asInt()?.takeIf { it >= 1 }
+        get(field)?.takeIf { it.isNumber && it.canConvertToExactIntegral() && it.canConvertToInt() }?.asInt()?.takeIf { it >= 1 }
 
     private fun JsonNode.ratio(field: String): Double? =
         get(field)?.takeIf { it.isNumber }?.asDouble()?.takeIf { it.isFinite() && it in 0.0..1.0 }
