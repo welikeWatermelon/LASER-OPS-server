@@ -138,8 +138,12 @@ class AccountIntegrationTest(
         val taken = rename(b.token, name.lowercase())
         assertThat(taken.first).isEqualTo(409)
         assertThat(taken.second!!["code"].asString()).isEqualTo("NICKNAME_TAKEN")
-        assertThat(rename(b.token, "게스트99").first).isEqualTo(400)
-        assertThat(rename(b.token, "x").first).isEqualTo(400)
+        val reserved = rename(b.token, "게스트99")
+        assertThat(reserved.first).isEqualTo(400)
+        assertThat(reserved.second!!["code"].asString()).isEqualTo("RESERVED_NICKNAME")
+        val bad = rename(b.token, "x")
+        assertThat(bad.first).isEqualTo(400)
+        assertThat(bad.second!!["code"].asString()).isEqualTo("BAD_NICKNAME")
         // 내 닉네임으로 다시 바꾸는 건 괜찮다
         assertThat(rename(a.token, name).first).isEqualTo(200)
     }

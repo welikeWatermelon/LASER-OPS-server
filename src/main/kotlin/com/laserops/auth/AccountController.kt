@@ -67,8 +67,11 @@ class AccountController(
     @PatchMapping("/me")
     fun changeNickname(@AuthenticationPrincipal jwt: Jwt, @Valid @RequestBody request: NicknameRequest): ResponseEntity<Any> {
         val userId = userId(jwt) ?: return unauthorized()
-        val nickname = normalizeNickname(request.nickname!!)
-            ?: return error(HttpStatus.BAD_REQUEST, "BAD_NICKNAME", "닉네임은 한글·영문·숫자·_ 2~12자예요")
+        val nickname = when (val check = checkNickname(request.nickname!!)) {
+            is NicknameCheck.Ok -> check.nickname
+            NicknameCheck.BadFormat -> return error(HttpStatus.BAD_REQUEST, "BAD_NICKNAME", "닉네임은 한글·영문·숫자·_ 2~12자예요")
+            NicknameCheck.Reserved -> return error(HttpStatus.BAD_REQUEST, "RESERVED_NICKNAME", "게스트·탈퇴·운영자·admin으로 시작하거나 요원+숫자인 닉네임은 쓸 수 없어요")
+        }
         return when (authService.changeNickname(userId, nickname)) {
             NicknameOutcome.CHANGED -> authService.findActiveUser(userId)?.let { ResponseEntity.ok<Any>(UserResponse.of(it)) } ?: unauthorized()
             NicknameOutcome.TAKEN -> error(HttpStatus.CONFLICT, "NICKNAME_TAKEN", "이미 쓰는 닉네임이에요")
@@ -122,11 +125,22 @@ class AccountController(
         /** 서버가 정하는 닉네임 모양, 탈퇴 표시는 직접 쓸 수 없다 */
         private val RESERVED = listOf(Regex("^게스트"), Regex("^요원[0-9]+$"), Regex("^탈퇴"), Regex("^운영자"), Regex("(?i)^admin"))
 
-        /** NFC로 맞추고 앞뒤 공백을 뗀다. 규칙에 안 맞으면 null */
-        fun normalizeNickname(raw: String): String? {
+        /** NFC로 맞추고 앞뒤 공백을 뗀 뒤, 모양(글자·길이)을 먼저 보고 예약어를 본다 */
+        fun checkNickname(raw: String): NicknameCheck {
             val nickname = Normalizer.normalize(raw.trim(), Normalizer.Form.NFC)
-            if (!NICKNAME.matches(nickname) || RESERVED.any { it.containsMatchIn(nickname) }) return null
-            return nickname
+            if (!NICKNAME.matches(nickname)) return NicknameCheck.BadFormat
+            if (RESERVED.any { it.containsMatchIn(nickname) }) return NicknameCheck.Reserved
+            return NicknameCheck.Ok(nickname)
         }
+
+        /** 쓸 수 있으면 맞춘 닉네임, 아니면 null */
+        fun normalizeNickname(raw: String): String? = (checkNickname(raw) as? NicknameCheck.Ok)?.nickname
     }
+}
+
+/** 닉네임 검사 결과. 예약어는 모양이 맞아도 서버가 정하는 이름(게스트·요원 번호)·탈퇴 표시·운영 이름이라 따로 알린다 */
+sealed interface NicknameCheck {
+    data class Ok(val nickname: String) : NicknameCheck
+    data object BadFormat : NicknameCheck
+    data object Reserved : NicknameCheck
 }

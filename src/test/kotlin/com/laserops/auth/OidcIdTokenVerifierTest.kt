@@ -123,5 +123,15 @@ class OidcIdTokenVerifierTest {
         listOf("a", "열세글자를넘는아주긴닉네임이다", "게스트12345678", "요원00000001", "탈퇴-abc", "ADMIN1", "운영자", "이모지😀", "공 백", "ㄱㄴ").forEach {
             assertThat(AccountController.normalizeNickname(it)).describedAs(it).isNull()
         }
+        // 예약어는 따로 (모양은 맞음). 모양이 틀리면 예약어여도 모양 오류가 먼저
+        listOf("게스트12345678", "요원00000001", "탈퇴abc", "ADMIN1", "admin_x", "운영자").forEach {
+            assertThat(AccountController.checkNickname(it)).describedAs(it).isEqualTo(NicknameCheck.Reserved)
+        }
+        listOf("a", "탈퇴-abc", "공 백").forEach {
+            assertThat(AccountController.checkNickname(it)).describedAs(it).isEqualTo(NicknameCheck.BadFormat)
+        }
+        // 예약어가 가운데 있으면 괜찮다 (앞에서 시작할 때만)
+        assertThat(AccountController.checkNickname("나는게스트")).isEqualTo(NicknameCheck.Ok("나는게스트"))
+        assertThat(AccountController.checkNickname("요원7호")).isEqualTo(NicknameCheck.Ok("요원7호"))
     }
 }
