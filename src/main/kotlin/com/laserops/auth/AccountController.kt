@@ -70,7 +70,7 @@ class AccountController(
         val nickname = when (val check = checkNickname(request.nickname!!)) {
             is NicknameCheck.Ok -> check.nickname
             NicknameCheck.BadFormat -> return error(HttpStatus.BAD_REQUEST, "BAD_NICKNAME", "닉네임은 한글·영문·숫자·_ 2~12자예요")
-            NicknameCheck.Reserved -> return error(HttpStatus.BAD_REQUEST, "RESERVED_NICKNAME", "게스트·요원·탈퇴·운영자·admin으로 시작하는 닉네임은 쓸 수 없어요")
+            NicknameCheck.Reserved -> return error(HttpStatus.BAD_REQUEST, "RESERVED_NICKNAME", "게스트·탈퇴·운영자·admin으로 시작하거나 요원+숫자인 닉네임은 쓸 수 없어요")
         }
         return when (authService.changeNickname(userId, nickname)) {
             NicknameOutcome.CHANGED -> authService.findActiveUser(userId)?.let { ResponseEntity.ok<Any>(UserResponse.of(it)) } ?: unauthorized()
