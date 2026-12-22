@@ -49,7 +49,7 @@
     "maxPlayers": 2,
     "players": [
       { "nickname": "게스트10829494", "isHost": true, "isMe": true, "ready": false, "weaponCode": null },
-      { "nickname": "게스트48291307", "isHost": false, "isMe": false, "ready": true, "weaponCode": "BASIC" }
+      { "nickname": "게스트48291307", "isHost": false, "isMe": false, "ready": true, "weaponCode": "P17" }
     ],
     "settings": { "wager": "설거지 일주일", "bestOf": 3, "roundSeconds": 90, "evenFooting": false },
     "expiresAt": "2026-12-21T13:30:00Z"
@@ -93,7 +93,7 @@
 ### 준비 `/app/rooms/{code}/ready`
 
 ```json
-{ "ready": true, "weaponCode": "BASIC" }
+{ "ready": true, "weaponCode": "P17" }
 ```
 
 - `ready: true`면 `weaponCode`가 필요하다. 지금 배포된 설정에 있는 무기만 된다
@@ -124,8 +124,8 @@
 ```json
 { "type": "MATCH_START", "matchId": "…", "code": "4821", "bestOf": 3, "roundSeconds": 90, "playerHp": 100,
   "wager": "설거지 일주일", "evenFooting": false,
-  "me": { "nickname": "게스트1", "weaponCode": "BASIC" }, "opponent": { "nickname": "게스트2", "weaponCode": "BASIC" },
-  "weapon": { "damage": 100, "rpm": 300, "magazineSize": 30, "reloadMs": 1500 } }
+  "me": { "nickname": "게스트1", "weaponCode": "P17" }, "opponent": { "nickname": "게스트2", "weaponCode": "P17" },
+  "weapon": { "damage": 100, "rpm": 300, "magazineSize": 17, "reloadMs": 1500 } }
 ```
 - `me.weaponCode`: 발사의 `weaponCode`로 이 값을 보낸다
 - `weapon`: 이번 경기에서 **내 발사를 판정할 때 쓰는 스탯**. 스탯 통일이면 설정의 첫 무기(기본 무기) 스탯이다. 앱의 연사·탄창 표시는 이 값을 따른다
@@ -187,8 +187,8 @@ REST, `Authorization` 필요. 앱을 다시 켰을 때 결과 화면(화면 18)�
 
 ```json
 { "matchId": "…", "winner": "ME", "reason": "KO", "bestOf": 3, "wager": "설거지 일주일", "endedAt": "2026-12-22T…Z",
-  "me": { "nickname": "게스트1", "weaponCode": "BASIC", "roundsWon": 2, "shots": 12, "hits": 5 },
-  "opponent": { "nickname": "게스트2", "weaponCode": "BASIC", "roundsWon": 1, "shots": 9, "hits": 3 },
+  "me": { "nickname": "게스트1", "weaponCode": "P17", "roundsWon": 2, "shots": 12, "hits": 5 },
+  "opponent": { "nickname": "게스트2", "weaponCode": "P17", "roundsWon": 1, "shots": 9, "hits": 3 },
   "headToHead": { "wins": 3, "losses": 2, "draws": 0 }, "shareUrl": "https://…/s/aB3dE5fG" }
 ```
 - 경기에 나온 사람만 볼 수 있다. 아니면(없는 경기 포함) `404` `{ "code": "MATCH_NOT_FOUND" }`
@@ -208,8 +208,8 @@ REST, `Authorization` 필요. 앱을 다시 켰을 때 결과 화면(화면 18)�
    ```json
    { "type": "MATCH_STATE", "matchId": "…", "code": "4821", "phase": "LIVE",
      "bestOf": 3, "roundSeconds": 90, "playerHp": 100, "wager": "설거지 일주일", "evenFooting": false,
-     "me": { "nickname": "게스트1", "weaponCode": "BASIC" }, "opponent": { "nickname": "게스트2", "weaponCode": "BASIC" },
-     "weapon": { "damage": 100, "rpm": 300, "magazineSize": 30, "reloadMs": 1500 },
+     "me": { "nickname": "게스트1", "weaponCode": "P17" }, "opponent": { "nickname": "게스트2", "weaponCode": "P17" },
+     "weapon": { "damage": 100, "rpm": 300, "magazineSize": 17, "reloadMs": 1500 },
      "round": 2, "serverTime": 1766300040000, "startsAt": 1766300033000, "endsAt": 1766300123000, "nextRoundAt": null,
      "hp": { "me": 60, "opponent": 100 }, "score": { "me": 1, "opponent": 0 },
      "opponentConnected": true, "opponentLossAt": null }
@@ -228,7 +228,7 @@ REST, `Authorization` 필요. 앱을 다시 켰을 때 결과 화면(화면 18)�
 ### 앱 → 서버 `/app/matches/{matchId}/fire`
 
 ```json
-{ "shotId": "uuid", "firedAt": 1766300004210, "weaponCode": "BASIC",
+{ "shotId": "uuid", "firedAt": 1766300004210, "weaponCode": "P17",
   "measurement": { "angleDeg": 3.2, "distanceM": 4.8, "personDetected": true } }
 ```
 - 모양은 `game-events.md` ShotInput과 같다 (1:1이라 `targetId`는 보내지 않는다)
@@ -241,6 +241,7 @@ REST, `Authorization` 필요. 앱을 다시 켰을 때 결과 화면(화면 18)�
 
 ## 메모
 
+- **일시정지는 싱글(스토리·랭킹)만 있다** (2026-12-22). 1:1은 서버 시각(`firedAt`·경기 시간) 기준으로 흐르므로 앱이 시간을 멈추지 않는다. 앱이 뒤로 가면 연결이 끊긴 것으로 보고 재접속 규칙을 따른다
 - **UWB 측정값은 앱이 보낸다.** 서버는 연사·탄창·시각으로 피해 속도를 묶을 뿐, 각도 자체가 진짜인지는 알 수 없다 (스펙의 UWB 방식 전제)
 - 진행 중인 경기 상태는 서버 메모리에 있다. 서버가 다시 켜지면 진행 중 경기는 사라진다 (match 모듈을 뗄 때 Redis로 옮긴다)
 - 플레이어 HP(100)는 아직 `game_configs`에 자리가 없어서 서버 설정(`laserops.match.player-hp`)에 있다

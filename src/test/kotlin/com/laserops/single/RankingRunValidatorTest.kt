@@ -12,9 +12,9 @@ class RankingRunValidatorTest {
 
     /** 기본 무기: 데미지 100, 300 RPM(0.2초에 한 발) / 드론 hp 100(1발, 100점), 탱커 hp 300(3발, 300점) */
     private val config = GameConfig(
-        version = 3,
+        version = 4,
         publishedAt = Instant.parse("2026-12-21T00:00:00Z"),
-        weapons = listOf(WeaponStat("BASIC", "기본", damage = 100, rpm = 300, magazineSize = 30, reloadMs = 1500)),
+        weapons = listOf(WeaponStat("P17", "P17 권총", damage = 100, rpm = 300, magazineSize = 17, reloadMs = 1500)),
         enemies = listOf(
             EnemyStat("DUMMY", "연습용 적", hp = 100, radiusM = 0.3),
             EnemyStat("TANK", "탱커", hp = 300, radiusM = 0.5, points = 300),
@@ -26,8 +26,8 @@ class RankingRunValidatorTest {
     /** 5초 간격으로 드론 10마리 (콤보 없음) = 1000점 */
     private val honestKills = (1..10).map { KillEvent(it * 5_000, "DUMMY") }
     private val honest = RankingRunSubmission(
-        configVersion = 3,
-        weaponCode = "BASIC",
+        configVersion = 4,
+        weaponCode = "P17",
         score = 1000,
         shots = 40,
         hits = 12,
@@ -117,6 +117,8 @@ class RankingRunValidatorTest {
     @Test
     fun `시즌 전 설정 버전으로 한 기록은 의심`() {
         assertThat(reasons(honest.copy(configVersion = 2), config.copy(version = 2))).containsExactly("OLD_SEASON_CONFIG")
+        // 시즌 2(v4, P17 17발)부터: 탄창이 30발이던 v3 기록은 이제 시즌 전
+        assertThat(reasons(honest.copy(configVersion = 3), config.copy(version = 3))).containsExactly("OLD_SEASON_CONFIG")
     }
 
     @Test
