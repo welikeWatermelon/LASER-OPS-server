@@ -31,8 +31,8 @@ class RankingIntegrationTest(
     private fun run(runId: UUID = UUID.randomUUID(), overrides: Map<String, Any?> = emptyMap()): Map<String, Any?> =
         mapOf(
             "runId" to runId.toString(),
-            "configVersion" to 3,
-            "weaponCode" to "BASIC",
+            "configVersion" to 4,
+            "weaponCode" to "P17",
             // 5초 간격으로 드론 10마리 (콤보 없음, 100점씩)
             "score" to 1000,
             "shots" to 40,

@@ -31,9 +31,9 @@ object TimeAttack {
     const val COMBO_MAX_STEPS = 10
     /**
      * 이 설정 버전부터 랭킹을 인정한다 (랭킹 시즌). 점수 기준(points·hp·무기)이 바뀌는 설정을 배포할 때 올린다.
-     * v3(적 4종)부터 시즌 1. 옛 버전과 앱 내장 기본값(0 → v1)으로 한 기록은 의심으로 저장돼 순위에 안 나온다
+     * v3(적 4종)부터 시즌 1, v4(P17 권총 17발)부터 시즌 2. 옛 버전과 앱 내장 기본값으로 한 기록은 의심으로 저장돼 순위에 안 나온다
      */
-    const val SEASON_MIN_CONFIG_VERSION = 3
+    const val SEASON_MIN_CONFIG_VERSION = 4
 
     /**
      * 처치 목록으로 점수를 다시 계산한다. 첫 처치는 콤보 1(보너스 없음), 이어질 때마다 +1.

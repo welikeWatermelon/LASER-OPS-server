@@ -128,8 +128,8 @@ class MatchRealtimeIntegrationTest(
             p.session.listen("/app/rooms/$code/state", p.room)
             p.room.await("ROOM_STATE")
         }
-        host.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))
-        friend.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))
+        host.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "P17"))
+        friend.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "P17"))
         val start = host.match.await("MATCH_START")
         friend.match.await("MATCH_START")
         return code to start["matchId"].asString()
@@ -141,7 +141,7 @@ class MatchRealtimeIntegrationTest(
             mapOf(
                 "shotId" to UUID.randomUUID().toString(),
                 "firedAt" to at,
-                "weaponCode" to "BASIC",
+                "weaponCode" to "P17",
                 "measurement" to mapOf("angleDeg" to angle, "distanceM" to 4.2, "personDetected" to true),
             ),
         )
@@ -379,8 +379,8 @@ class MatchRealtimeIntegrationTest(
         // 방에 없는 사람은 403
         assertThat(mockMvc.post("/rooms/$code/rematch") { header("Authorization", "Bearer ${guest().token}") }.andReturn().response.status).isEqualTo(403)
 
-        host.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))
-        friend.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))
+        host.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "P17"))
+        friend.session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "P17"))
         val second = host.match.await("MATCH_START")["matchId"].asString()
         assertThat(second).isNotEqualTo(firstMatch)
         awaitRoundLive(friend)

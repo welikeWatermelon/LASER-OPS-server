@@ -28,9 +28,9 @@ class StoryIntegrationTest(
     private fun board(token: String): JsonNode =
         jsonMapper.readTree(mockMvc.get("/story/stages") { header("Authorization", "Bearer $token") }.andReturn().response.contentAsString)
 
-    /** 1-1 (설정 v3): 웨이브 2개, 정찰 드론 3·4마리 (hp 100, BASIC damage 100 → 7번 맞히면 클리어) */
+    /** 1-1 (설정 v4): 웨이브 2개, 정찰 드론 3·4마리 (hp 100, P17 damage 100 → 7번 맞히면 클리어) */
     private fun clear11(resultId: UUID = UUID.randomUUID(), overrides: Map<String, Any?> = emptyMap()) = mapOf(
-        "resultId" to resultId.toString(), "configVersion" to 3, "stageCode" to "1-1", "weaponCode" to "BASIC",
+        "resultId" to resultId.toString(), "configVersion" to 4, "stageCode" to "1-1", "weaponCode" to "P17",
         "cleared" to true, "playMs" to 20_000, "shots" to 8, "hits" to 7, "kills" to 7, "hpLeft" to 80, "maxHp" to 100,
         "waveDurationsMs" to listOf(8_000, 9_000),
     ) + overrides
@@ -51,7 +51,7 @@ class StoryIntegrationTest(
     @Test
     fun `처음에는 첫 스테이지만 열려 있다`() {
         val b = board(guestToken())
-        assertThat(b["configVersion"].asInt()).isEqualTo(3)
+        assertThat(b["configVersion"].asInt()).isEqualTo(4)
         assertThat(b["total"].asInt()).isEqualTo(5)
         assertThat(b["cleared"].asInt()).isEqualTo(0)
         assertThat(b["current"].asString()).isEqualTo("1-1")

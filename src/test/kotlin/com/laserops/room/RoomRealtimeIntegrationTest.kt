@@ -181,12 +181,12 @@ class RoomRealtimeIntegrationTest(
         val friendEvents = friendSession.watchRoom(code)
         friendEvents.await { it["type"].asString() == "ROOM_STATE" }
 
-        friendSession.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))
+        friendSession.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "P17"))
         val ready = runCatching {
             hostEvents.await { msg -> msg["type"].asString() == "ROOM_STATE" && msg.players().any { it["ready"].asBoolean() } }
         }.getOrElse { throw IllegalStateException("준비 상태가 오지 않았습니다. 받은 오류: ${friendErrors.toList()}", it) }
         val friendRow = ready.players().first { it["nickname"].asString() == friend.nickname }
-        assertThat(friendRow["weaponCode"].asString()).isEqualTo("BASIC")
+        assertThat(friendRow["weaponCode"].asString()).isEqualTo("P17")
 
         mockMvc.patch("/rooms/$code/settings") {
             header("Authorization", "Bearer ${host.token}")
@@ -280,7 +280,7 @@ class RoomRealtimeIntegrationTest(
         val events = session.watchRoom(code)
         events.await { it["type"].asString() == "ROOM_STATE" }
 
-        session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "BASIC"))
+        session.send("/app/rooms/$code/ready", mapOf("ready" to true, "weaponCode" to "P17"))
         events.await { msg -> msg["type"].asString() == "ROOM_STATE" && msg.players()[0]["ready"].asBoolean() }
         session.send("/app/rooms/$code/ready", mapOf("ready" to false))
         val unready = events.await { msg -> msg["type"].asString() == "ROOM_STATE" && !msg.players()[0]["ready"].asBoolean() }
