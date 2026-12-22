@@ -24,7 +24,7 @@
 ```json
 {
   "runId": "7d2f...-uuid",
-  "configVersion": 2,
+  "configVersion": 4,
   "weaponCode": "P17",
   "score": 2310,
   "shots": 64,

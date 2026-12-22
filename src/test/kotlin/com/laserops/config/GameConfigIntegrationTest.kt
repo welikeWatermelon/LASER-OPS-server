@@ -98,6 +98,14 @@ class GameConfigIntegrationTest(
     }
 
     @Test
+    fun `v4는 무기만 바꾸고 적·스테이지는 v3와 같다`() {
+        val same = jdbc.sql(
+            "select (a.enemies = b.enemies and a.stages = b.stages) from game_configs a, game_configs b where a.version = 3 and b.version = 4",
+        ).query(Boolean::class.java).single()
+        assertThat(same).isTrue()
+    }
+
+    @Test
     fun `첫 설정 v1은 스테이지가 비어 있다`() {
         assertThat(repository.findPublishedVersion(1, NOW)?.stages?.isEmpty).isTrue()
     }

@@ -27,8 +27,8 @@ If-None-Match: "3"        (선택. 폰에 저장된 설정의 ETag)
 
 ```json
 {
-  "version": 1,
-  "publishedAt": "2026-12-21T00:00:00Z",
+  "version": 4,
+  "publishedAt": "2026-12-22T04:00:00Z",
   "weapons": [
     { "code": "P17", "name": "P17 권총", "damage": 100, "rpm": 300, "magazineSize": 17, "reloadMs": 1500 }
   ],
